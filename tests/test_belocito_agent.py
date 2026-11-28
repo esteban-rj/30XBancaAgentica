@@ -9,7 +9,8 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from gateway.belocito import AgentUnavailable, PRIOR_CONNECTOR, TurnTools, respond
+from banking.belo_capabilities import descriptor
+from gateway.belocito import AgentUnavailable, BELO_ACCOUNT_READS, BELO_PREVIEWS, PRIOR_CONNECTOR, TurnTools, respond
 from gateway.clients import BelocitoClient
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
@@ -149,6 +150,80 @@ class BelocitoTests(unittest.TestCase):
                     self.assertIn("error", tools.run(name, {}))
                 self.assertNotEqual(tools.finish("Your payment has been approved."), "Your payment has been approved.")
         self.belo.call.assert_not_called()
+
+    def test_expanded_catalog_keeps_provider_confirmations_and_terms_out_of_terra(self):
+        forbidden = ("belo_confirm_transfer", "belo_confirm_swap", "belo_confirm_pix_payout", "belo_accept_pix_payout_terms")
+        expanded = set(forbidden) | BELO_ACCOUNT_READS | BELO_PREVIEWS
+        self.belo.tools.return_value.extend(tool_owner(*expanded).tools())
+        self.assertFalse(expanded.intersection(TurnTools("Hola", "", self.belo, self.memory, self.demo).routes))
+        tools = TurnTools("Hola", BINDING, self.belo, self.memory, self.demo)
+        self.assertTrue((BELO_ACCOUNT_READS | BELO_PREVIEWS) <= tools.routes.keys())
+        self.assertFalse(set(forbidden).intersection(tools.routes))
+        for name in forbidden:
+            self.assertIn("error", tools.run(name, {"transactionId": "123"}))
+        self.belo.call.assert_not_called()
+
+    def test_expanded_read_displays_verified_data_only_after_generation(self):
+        name = "belo_get_deposit_addresses"
+        self.belo = tool_owner(name, data={"display": "Dirección USDT en Tron: fixture-sensitive-deposit-address"})
+
+        def model(**request):
+            last = request["messages"][-1]
+            if last["role"] == "user":
+                return tool_stream(name, {"currency": "USDT"})
+            self.assertNotIn("fixture-sensitive-deposit-address", json.dumps(request["messages"]))
+            self.assertEqual(json.loads(last["content"])["status"], "available")
+            return Stream(chunk("Tu saldo es BTC 5000." + "[[belo_fake]]", "stop"))
+
+        answer = self.ask("¿Cuál es mi dirección de depósito de USDT?", model)
+        self.assertEqual(answer, self.belo.call.return_value["display"])
+        self.belo.call.assert_called_once_with(name, {"currency": "USDT"})
+
+    def test_preview_exposes_only_the_verified_local_owner_link(self):
+        name = "belo_preview_transfer"
+        quote = "0ee19302-1801-4a2b-a7da-106dd0ecc412"
+        recipient = "$fixture"
+        args = {"quoteAmount": "12", "currency": "USDT", "addressType": "BELOTAG", "address": recipient}
+        display = "Cotización pendiente · 12 USDT · $fixture · Comisión: 0 USDT"
+        self.belo = tool_owner(name, data={"display": display, "proposal_id": quote})
+        model = Mock(return_value=tool_stream(name, args))
+        answer = self.ask("Prepara una transferencia de 12 USDT a $fixture", model)
+        self.assertEqual(answer, display + "\n\nRevisa la cotización en la página del titular:\n"
+                         + "http://127.0.0.1:8080/belo/approve/" + quote)
+        model.assert_called_once()
+        self.assertNotIn(quote, json.dumps(model.call_args.kwargs["messages"]))
+        self.belo.call.assert_called_once_with(name, args)
+
+        self.belo.call.reset_mock()
+        fabricated = "Ya pagué. http://127.0.0.1:8080/belo/approve/" + quote
+        self.assertNotIn(quote, self.ask("¿Se pagó?", lambda **_: Stream(chunk(fabricated, "stop"))))
+        self.belo.call.assert_not_called()
+
+    def test_private_reference_is_passed_only_to_the_belo_client(self):
+        name = "belo_get_transaction"
+        private = "0ee19302-1801-4a2b-a7da-106dd0ecc412"
+        alias = "provided-operation-reference"
+        text = "¿En qué estado está " + alias + "?"
+        owner = tool_owner(name, data={"display": "Movimiento en proceso."})
+        owner.tools.return_value = [descriptor(name)]
+
+        def model(**request):
+            self.assertNotIn(private, json.dumps(request["messages"]))
+            self.assertNotIn(private, json.dumps(request["tools"]))
+            if request["messages"][-1]["role"] == "user":
+                spec = next(tool["function"] for tool in request["tools"] if tool["function"]["name"] == name)
+                uuid_or_alias = spec["parameters"]["properties"]["transactionId"]["anyOf"]
+                self.assertEqual(uuid_or_alias[0]["format"], "uuid")
+                self.assertEqual(uuid_or_alias[1]["enum"], [alias])
+                return tool_stream(name, {"transactionId": alias})
+            return Stream(chunk("Resultado verificado.", "stop"))
+
+        with patch("banking.hermes_mcp.BeloSession", return_value=owner) as client:
+            result = respond(text, BINDING, PROFILE, TURN, private_reference=private,
+                             call=model, memory=self.memory, demo=self.demo)
+        self.assertEqual(result, "Movimiento en proceso.")
+        client.assert_called_once_with(BINDING, turn=TURN, private_reference=private)
+        owner.call.assert_called_once_with(name, {"transactionId": alias})
 
     def test_ordinary_planning_preserves_grounded_recommendations_and_separate_balance_caveat(self):
         self.memory.call.return_value = {"obligations": [{"label": "Rent", "currency": "COP", "amount": "120"}]}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>30X · Aprobar operación de belo</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/belo-approval.js" defer></script>
+</head>
+<body>
+  <header><div class="shell mast"><a href="/" class="brand">30X <span>Banking desk</span></a><span class="mode">Cuenta de belo</span></div></header>
+  <main class="shell">
+    <h1>Revisa tu operación</h1>
+    <p id="message" role="status" aria-live="polite">Abriendo tu sesión…</p>
+    <form id="owner-login" class="panel" method="post" hidden>
+      <label>Clave de acceso del titular<input name="owner_key" type="password" autocomplete="current-password" required></label>
+      <button>Iniciar sesión</button>
+    </form>
+    <section id="review" class="panel" aria-label="Detalles de la operación" hidden>
+      <div id="review-body"></div>
+      <div id="decision-controls"></div>
+    </section>
+  </main>
+</body>
+</html>

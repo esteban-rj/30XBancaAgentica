@@ -168,6 +168,36 @@ def discover(token):
     return _catalog(token)
 
 
+def discover_specs(token):
+    return _catalog(token, include_specs=True)
+
+
+def compatible_tool(spec, mode):
+    annotations = spec.get("annotations", {})
+    execution = spec.get("execution", {})
+    schema = spec.get("inputSchema", {})
+    if not all(isinstance(item, dict) for item in (annotations, execution, schema)):
+        return False
+    return (mode in ("read", "preview", "confirm") and annotations.get("readOnlyHint") is (mode == "read")
+            and annotations.get("destructiveHint") is (mode == "confirm")
+            and execution.get("taskSupport") != "required" and schema.get("type") == "object"
+            and isinstance(schema.get("properties"), dict))
+
+
+def call_advertised(token, name, arguments, *, mode):
+    reply = _catalog(token, seconds=9, operation=(name, arguments, mode))
+    if reply.get("isError", False) is not False or not isinstance(reply.get("content"), list):
+        raise DiscoveryError("The provider rejected this request.")
+    payload = reply.get("structuredContent")
+    if payload is None and len(reply["content"]) == 1:
+        item = reply["content"][0]
+        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+            payload = parse_json(item["text"].encode())
+    if not isinstance(payload, dict):
+        raise DiscoveryError("The provider returned an unsupported result.")
+    return payload
+
+
 def verify_balance_tool(token):
     _catalog(token, balance="verify", tool_names=LOCAL_BALANCE_TOOLS)
 
@@ -188,7 +218,8 @@ def read_balances(token, *, expected_tool=None):
                                       expected_tool=expected_tool))
 
 
-def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLINE, expected_tool=None):
+def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLINE, expected_tool=None,
+             include_specs=False, operation=None):
     if not isinstance(token, str) or not BEARER.fullmatch(token):
         raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -206,6 +237,7 @@ def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLIN
         raise DiscoveryError("Provider did not advertise tool discovery.")
     exchange(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline, version, session)
     names = set()
+    specs = {}
     compatible_tools = set()
     cursors = set()
     params = {}
@@ -224,9 +256,30 @@ def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLIN
                     raise UnsupportedBalanceTool("Provider catalog contains an ambiguous balance tool.")
                 if permits_balance_check(item):
                     compatible_tools.add(name)
+            if include_specs or operation is not None:
+                if name in specs:
+                    raise DiscoveryError("The provider catalog contains duplicate tools.")
+                specs[name] = item
             names.add(name)
         cursor = result.get("nextCursor")
         if cursor is None:
+            if include_specs:
+                return specs
+            if operation is not None:
+                name, arguments, mode = operation
+                spec = specs.get(name, {})
+                if not compatible_tool(spec, mode):
+                    raise DiscoveryError("The authorized tool contract changed.")
+                schema = spec["inputSchema"]
+                required = schema.get("required", [])
+                if (not isinstance(arguments, dict) or not isinstance(required, list)
+                        or not all(isinstance(field, str) for field in required)
+                        or not set(required) <= arguments.keys() <= schema["properties"].keys()):
+                    raise DiscoveryError("The arguments do not match the authorized tool contract.")
+                call = {"jsonrpc": "2.0", "id": page + 3, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}}
+                reply, _ = exchange(token, call, deadline, version, session)
+                return reply
             if balance is None:
                 return sorted(names)
             if not names.intersection(tool_names):

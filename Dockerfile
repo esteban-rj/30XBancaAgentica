@@ -4,7 +4,7 @@ WORKDIR /app
 
 FROM runtime AS local
 RUN apt-get update && apt-get install -y --no-install-recommends opus-tools && rm -rf /var/lib/apt/lists/*
-RUN install -d -o 10000 -g 10000 -m 0700 /data /run/belo-grants
+RUN install -d -o 10000 -g 10000 -m 0700 /data /run/belo-grants /run/belo-approvals
 COPY banking /app/banking
 COPY gateway /app/gateway
 USER 10000:10000

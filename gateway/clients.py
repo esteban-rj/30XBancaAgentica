@@ -68,11 +68,13 @@ class BelocitoClient:
         self.host = urlsplit(url).netloc
         self.audit = audit
 
-    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted):
+    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted, private_reference=None):
         result = None
         payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
         if session is not None:
             payload["session"] = session
+        if private_reference is not None:
+            payload["private_reference"] = private_reference
         if retry is not self._omitted:
             if type(retry) is not bool or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{64}", session):
                 raise ValueError("A retry flag requires a boolean and a valid session.")
