@@ -7,7 +7,7 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 | Status | Scope |
 | --- | --- |
 | 🟢 DONE | Four synthetic banking scenarios, owner approval page, signed WhatsApp webhook on AWS and the Meta `messages` field subscription. |
-| 🟠 PENDING | End-to-end phone delivery, hosted owner sign-in, provider consent and live financial operations. |
+| 🟠 PENDING | Confirm a spoken balance query on WhatsApp, hosted owner sign-in, provider consent and live financial operations. |
 
 ## Run the demo
 
@@ -29,7 +29,7 @@ Open the one-time sign-in URL printed in the terminal. The service listens on `1
 flowchart TB
     user["Account holder"] -->|"Text or voice note"| meta["WhatsApp Cloud API"]
     gateway["WhatsApp gateway"]
-    gateway <-->|"Transcription or intent"| hermes["Hermes adapter"]
+    gateway <-->|"Voice note to text"| hermes["Hermes · local Spanish Whisper"]
     hermes -.->|"Text intent"| bedrock["Amazon Bedrock"]
     gateway -.->|"Optional voice transcription"| sol["Sol AI"]
     gateway -->|"Authenticated read or proposal"| bank["Rules and payments service"]
@@ -61,7 +61,7 @@ flowchart TB
 | --- | --- |
 | Wallet owner | 🟢 DONE · A single-use sign-in link opens a local HttpOnly session. Browser mutations require its CSRF token. The gateway can read and propose. Only the owner can decide. |
 | Money and storage | 🟢 DONE · SQLite stores the local demo. The DynamoDB adapter supports conditional reservations and settlement across hosted replicas. A pending approval reserves budget. Rejection or expiry releases it. An uncertain outcome retains the reservation until reconciliation. |
-| WhatsApp and voice | 🟢 DONE · Signed webhook intake, sender-bound pairing, replay handling, explicit written amount confirmation, status and text replies. 🟠 PENDING · Live delivery and speech recognition, including optional Sol voice replies. |
+| WhatsApp and voice | 🟢 DONE · Signed voice notes reach the paired gateway and WhatsApp delivers text replies. The gateway image includes local Spanish speech recognition. Payment proposals require written details. 🟠 PENDING · Confirm the spoken balance query on the paired phone and verify optional Sol voice replies. |
 | AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. API Gateway routes HTTPS through a private VPC link and internal load balancer to the gateway and payments tasks on Fargate. ECS uses ECR images, scoped task roles, CloudWatch Logs and DynamoDB. 🟠 PENDING · Complete a hosted owner sign-in. |
 | belo | 🟢 DONE · Read-only MCP discovery and owner OAuth with PKCE, a single-use session-bound callback and scoped token storage. 🟠 PENDING · Sandbox consent and authenticated discovery from Fargate, provider-supported quotes, approval and settlement. |
 
@@ -81,7 +81,7 @@ Set the same `BANK_SERVICE_TOKEN` in both process environments before starting t
 | `BANK_API_URL`, `BANK_PUBLIC_URL` | For a same-machine demo, `http://127.0.0.1:8080` for both. A phone requires its own reachable, authenticated approval surface. |
 | `WHATSAPP_CLOUD_PHONE_NUMBER_ID`, `WHATSAPP_CLOUD_ACCESS_TOKEN` | Application's Meta phone ID and API access token. |
 | `WHATSAPP_CLOUD_APP_SECRET`, `WHATSAPP_CLOUD_VERIFY_TOKEN`, `WHATSAPP_GRAPH_VERSION` | Meta signing secret, webhook verification token and configured Graph API version. |
-| `HERMES_PYTHON`, `HERMES_SOURCE_ROOT` | Interpreter and trusted installed Hermes checkout for transcription or optional intent classification. |
+| `HERMES_PYTHON`, `HERMES_SOURCE_ROOT` | Interpreter and trusted installed Hermes checkout. The gateway image includes the multilingual Whisper tiny model and a Spanish configuration for offline CPU transcription. |
 | `HERMES_BEDROCK_MODEL` | Optional Bedrock model accessible to the Hermes runtime. |
 | `GATEWAY_STT_PROVIDER`, `SOL_API_KEY` | For Sol transcription, select `sol`, install `ffmpeg` on PATH and run `python -m pip install buildsol==0.1.1` in a Python 3.10+ gateway environment. |
 
@@ -218,7 +218,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | IT-03 | Concurrent proposals and duplicate approvals | 🟢 DONE |
 | IT-04 | Rejection, expiration and reconciliation of an uncertain simulator outcome | 🟢 DONE |
 | IT-05 | Webhook signature, sender binding and disconnect with a simulated channel | 🟢 DONE |
-| IT-06 | Voice fixture, ambiguous amount and written clarification | 🟢 DONE |
+| IT-06 | Offline Spanish voice fixture, punctuated balance query and written clarification for payments | 🟢 DONE |
 | IT-07 | Income replay, pot preview and approved synthetic funding | 🟢 DONE |
 | IT-08 | Synthetic invoice allocation and rejected exchange | 🟢 DONE |
 | IT-09 | Recurring-charge review and optional simulated freeze | 🟢 DONE |
@@ -235,6 +235,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Use a shared operation reference for repeated proposals and receipts. |
 | 🟢 DONE | Support Meta's HTTPS verification challenge through the private load balancer. |
-| 🟠 PENDING | Verify channel delivery, live voice service and provider callbacks in the test environment. |
+| 🟢 DONE | Bundle the Spanish transcription runtime and recognize punctuation in spoken balance queries. |
+| 🟠 PENDING | Verify a spoken balance reply on the paired phone and provider callbacks in the test environment. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

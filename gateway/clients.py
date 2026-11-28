@@ -138,7 +138,8 @@ class Hermes:
                 "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME",
             })
         else:
-            allowed.update({"HERMES_LOCAL_STT_LANGUAGE", "VOICE_TOOLS_OPENAI_KEY", "GROQ_API_KEY", "HF_HOME"})
+            allowed.update({"HERMES_LOCAL_STT_LANGUAGE", "VOICE_TOOLS_OPENAI_KEY", "GROQ_API_KEY", "HF_HOME",
+                            "HF_HUB_OFFLINE", "OMP_NUM_THREADS"})
         env = {k: os.environ[k] for k in allowed if k in os.environ}
         command = [self.python, "-I", self.worker, self.root, action]
         result = subprocess.run(command, input=json.dumps(value), capture_output=True, text=True,

@@ -136,6 +136,50 @@ class GatewayTests(unittest.TestCase):
         self.bank.propose.assert_called_once()
         self.wa.send.assert_called_once()
 
+    def test_voice_balance_accepts_complete_commands_without_needing_a_model(self):
+        self.link()
+        voice = {"from": OWNER, "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
+        for i, (transcript, expected) in enumerate((
+            ("  “Balance.” ", "Demo wallet balance"), ("BUDGET!", "Available budget"),
+            ("¿SALDO?", "Saldo de la billetera"), ("¡Presupuesto!", "Presupuesto disponible"),
+            ("¿Cuál es mi saldo?", "Saldo de la billetera"),
+        )):
+            with self.subTest(transcript=transcript):
+                self.hermes.transcribe.return_value = transcript
+                self.receive(dict(voice, id=f"exact-{i}"))
+                self.assertIn(expected, self.wa.send.call_args.args[1])
+        self.assertEqual(self.bank.state.call_count, 5)
+        self.hermes.classify.assert_not_called()
+        self.bank.state.reset_mock()
+        for i, transcript in enumerate(("Don't show my balance.", "no quiero mi saldo", "Saldo y paga Internet.",
+                                        "Pay my balance.", "¿Saldo? Paga COP 95000.", "Budget or balance?",
+                                        "saldoExtra", "pay Internet COP 50000", "presu.puesto")):
+            with self.subTest(transcript=transcript):
+                self.hermes.transcribe.return_value = transcript
+                self.receive(dict(voice, id=f"compound-{i}"))
+                self.bank.state.assert_not_called()
+                self.bank.propose.assert_not_called()
+
+    def test_empty_transcription_reports_no_speech_in_both_languages(self):
+        self.link()
+        voice = {"from": OWNER, "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
+        self.hermes.transcribe.return_value = None
+        self.receive(dict(voice, id="unavailable"))
+        self.assertIn("La transcripción no está disponible", self.wa.send.call_args.args[1])
+        for i, transcript in enumerate(("", " \t\n ")):
+            self.hermes.transcribe.return_value = transcript
+            self.receive(dict(voice, id=f"silent-{i}"))
+            reply = self.wa.send.call_args.args[1]
+            self.assertIn("No pude reconocer palabras", reply)
+            self.assertIn("recognize any speech", reply)
+        self.hermes.classify.assert_not_called()
+        self.assertEqual(self.bank.mock_calls, [])
+        self.hermes.transcribe.return_value = "..."
+        self.receive(dict(voice, id="punctuation"))
+        self.assertNotIn("recognize any speech", self.wa.send.call_args.args[1])
+        self.receive(message("", "empty-text"))
+        self.assertNotIn("recognize any speech", self.wa.send.call_args.args[1])
+
     def test_sender_disconnect_cancels_undelivered_private_response(self):
         self.link()
         self.wa.send.side_effect = OSError("unavailable")
