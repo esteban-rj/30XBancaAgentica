@@ -14,7 +14,13 @@ async function api(path, data) {
   }
   const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Request failed.");
+  if (!response.ok) {
+    if (result.owner_login) {
+      byId("desk").hidden = true;
+      byId("owner-login").hidden = false;
+    }
+    throw new Error(result.error || "Request failed.");
+  }
   return result;
 }
 
@@ -72,7 +78,10 @@ async function refresh() {
   }
   const op = state.operations.find(item => item.id === selected);
   if (op) review(op);
-  else if (selected) byId("review-body").textContent = "Operation not found in this wallet.";
+  else if (selected) {
+    try { review(await api("/api/operations/" + encodeURIComponent(selected))); }
+    catch (error) { byId("review-body").textContent = error.message; }
+  }
 }
 
 const scenarios = {
@@ -138,13 +147,52 @@ async function start() {
   const key = new URLSearchParams(location.hash.slice(1)).get("login");
   if (key) history.replaceState(null, "", location.pathname);
   const session = key ? await api("/api/login", {key}) : await api("/api/session");
+  await openWallet(session);
+}
+
+async function openWallet(session) {
   csrf = session.csrf;
+  byId("belo").hidden = !session.belo;
+  byId("owner-login").hidden = true;
   await refresh();
   byId("desk").hidden = false;
   message("Account owner · Synthetic funds");
 }
 
+byId("owner-login").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  pending(form.querySelector("button"), async () => {
+    const key = form.elements.owner_key.value;
+    form.elements.owner_key.value = "";
+    await openWallet(await api("/api/login", {key}));
+  });
+});
+
 start().catch(error => message(error.message));
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("login")) start().catch(error => message(error.message));
+});
+
+
+byId("belo-connect").onclick = event => pending(event.currentTarget, async () => {
+  const result = await api("/api/belo/connect", {});
+  location.assign(result.authorization_url);
+});
+byId("belo-list").onclick = event => pending(event.currentTarget, async () => {
+  const view = byId("belo-tools");
+  view.replaceChildren();
+  const result = await api("/api/belo/capabilities", {});
+  for (const tool of result.tools) view.append(element("li", tool));
+  message(result.tools.length + " available provider tools.");
+});
+
+byId("belo-balance").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  pending(form.querySelector("button"), async () => {
+    await api("/api/belo/balance-check", {tool: form.elements.tool.value});
+    form.reset();
+    message("belo confirmed read access to your balances.");
+  });
 });

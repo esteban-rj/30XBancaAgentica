@@ -2,12 +2,12 @@
 
 A freelancer asks whether they can pay their internet bill. The agent shows the amount left in the services budget, the account holder approves or rejects the proposal, and the wallet issues a receipt. The demo uses synthetic funds.
 
-[Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md)
+[Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md) · [WhatsApp setup](docs/whatsapp.md) · [Pitch](docs/submission.md)
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Local wallet, owner approval page, four synthetic banking scenarios, WhatsApp webhook adapter and Terraform foundation code. |
-| 🟠 PENDING | Cloud application rollout, shared payments storage, live channel verification and live financial operations. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval page, WhatsApp adapters and the deployed AWS foundation. |
+| 🟠 PENDING | Hosted service verification, phone delivery, provider consent and live financial operations. |
 
 ## Run the demo
 
@@ -38,7 +38,9 @@ flowchart TB
     bank --> sqlite["SQLite synthetic wallet"]
     subgraph aws["AWS dev · us-east-2"]
         cluster["ECS cluster, ECR, logs, VPC and bounded roles"]
-        tasks["Fargate services and HTTPS ingress"]
+        api["Regional API Gateway HTTPS and VPC link"]
+        tasks["Internal load balancer and Fargate services"]
+        api -.-> tasks
         db["DynamoDB payments table"]
         cluster -.-> tasks
         tasks -.-> db
@@ -50,21 +52,23 @@ flowchart TB
     review -.-> belo
     classDef done fill:#d7f3e4,stroke:#226749,color:#163826;
     classDef pending fill:#fff1dc,stroke:#aa5700,color:#392100;
-    class gateway,hermes,bank,sqlite,ui done;
-    class cluster,tasks,db,review,belo,sol,bedrock pending;
+    class gateway,hermes,bank,sqlite,ui,cluster,db done;
+    class api,tasks,review,belo,sol,bedrock pending;
 ```
 
 | Boundary | Status |
 | --- | --- |
 | Wallet owner | 🟢 DONE · A single-use sign-in link opens a local HttpOnly session. Browser mutations require its CSRF token. The gateway can read and propose. Only the owner can decide. |
-| Money and storage | 🟢 DONE · SQLite stores the spending rule, reservations, receipts and operation IDs. A pending approval reserves budget. Rejection or expiry releases it. An uncertain outcome retains the reservation until reconciliation. |
-| WhatsApp and voice | 🟢 DONE · Signed webhook intake, sender-bound pairing, replay handling, explicit written amount confirmation, status and text replies. 🟠 PENDING · Live delivery, live speech recognition and outbound voice replies. |
-| AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. Terraform defines the VPC, isolated subnets, immutable ECR repositories, log groups, ECS cluster, bounded task roles and DynamoDB table. 🟠 PENDING · Foundation apply, DynamoDB wallet adapter, ingress, container services and public owner authentication. |
-| belo | 🟢 DONE · Read-only MCP discovery client and documented provider capabilities. 🟠 PENDING · Authenticated discovery from Fargate, per-user OAuth, verified tool schemas, live quotes, approval and settlement. |
+| Money and storage | 🟢 DONE · SQLite stores the local demo. The DynamoDB adapter supports conditional reservations and settlement across hosted replicas. A pending approval reserves budget. Rejection or expiry releases it. An uncertain outcome retains the reservation until reconciliation. |
+| WhatsApp and voice | 🟢 DONE · Signed webhook intake, sender-bound pairing, replay handling, explicit written amount confirmation, status and text replies. 🟠 PENDING · Live delivery and speech recognition, including optional Sol voice replies. |
+| AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. Terraform provisioned the VPC, isolated subnets, ECR repositories, log groups, ECS cluster, bounded task roles and DynamoDB wallet table. 🟠 PENDING · Hosted HTTPS, running tasks and owner sign-in in the test account. |
+| belo | 🟢 DONE · Read-only MCP discovery and owner OAuth with PKCE, a single-use session-bound callback and scoped token storage. 🟠 PENDING · Sandbox consent and authenticated discovery from Fargate, provider-supported quotes, approval and settlement. |
 
 The challenge accepts synthetic data and requires user-defined rules, human approval and a plain-language explanation. The submission includes a pitch, a complete operation and a public repository. [Challenge brief](https://hackradar.30x.com/recursos/banca-agentica) · [Event schedule](https://hackathon.30x.com/)
 
 ### Connect the gateway
+
+Follow the [WhatsApp test-number setup](docs/whatsapp.md) for Meta registration, GitHub settings, AWS deployment, phone pairing and a complete voice payment.
 
 Set the same `BANK_SERVICE_TOKEN` in both process environments before starting the services. The local demo uses a single linked wallet. Set the following variables for the gateway.
 
@@ -91,9 +95,28 @@ For Colombian Spanish, send `vincula CODE`, then `saldo` or `paga Energía Bogot
 
 With an authorized read-only `BELO_ACCESS_TOKEN` in the payments process environment, run `python3 -m banking.belo`. The command initializes an MCP session at `https://b2b.belo.app/mcp`, lists tools and prints their names. The event guide lists balances, transactions, contacts, deposit addresses, savings pot lookup, conversions and transfers. Live utility payments, pot funding and card freezing require separate capability verification. [Event MCP guide](https://app.notion.com/p/belo/belo-para-agentes-c-mo-conectar-el-MCP-hackathon-27-11-424b23cb6b46819cb3b9edbc2057bb49) · [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 
+A registered public client can run the same read-only consent flow locally with `python3 -m banking.belo_oauth --client-id CLIENT_ID`. Register the exact loopback redirect `http://127.0.0.1:8765/callback` for that client. If the sandbox administrator permits dynamic registration, `python3 -m banking.belo_oauth --register REDIRECT_URI` registers a public client and prints its ID. Confirm with belo which account and endpoint are approved for sandbox use. The current adapters use the published `b2b.belo.app` resource and `bifrost.belo.app` issuer.
+
 ### Plan the AWS foundation
 
-Run **Deploy AWS dev** on `main` with **apply** cleared to inspect the Terraform plan. This initializes the remote state bucket. Select **apply** to provision the planned development resources. The workflow rejects plans that delete resources. [Deployment workflow](.github/workflows/deploy-dev.yml)
+The **payments** and **whatsapp** workflow modes use a regional API Gateway HTTP API, a private VPC link, an internal load balancer and Fargate. AWS provides the phone-accessible HTTPS endpoint. The **images** mode publishes both containers to ECR. **foundation** manages the shared infrastructure. Use the deployed component set on later runs. The **whatsapp** mode includes payments. Image publishing and development secret initialization can occur before the Terraform plan.
+
+The CloudFormation bootstrap grants the extra regional API Gateway permissions. An administrator can update the existing stack from a checkout of the current project in AWS CloudShell. Review the change set for the new API Gateway managed policy and its attachment to the dev deployment role, then execute it.
+
+```sh
+aws cloudformation deploy --region us-east-2 \
+  --stack-name banca-30x-dev-deploy-role \
+  --template-file infra/iam/terraform-deploy-role.json \
+  --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
+```
+
+In the CloudFormation console, open **banca-30x-dev-deploy-role → Change sets**, select the newly created change set, review and choose **Execute**. Once it completes, use **Deploy AWS dev** with **payments** to provision the wallet. An authorized operator can retrieve the owner key from the `BANK_OWNER_SECRET` field of `30x-banca-dev-payments-runtime` in Ohio Secrets Manager. The gateway uses its own limited service credential.
+
+For hosted belo consent, register the deployed URL followed by `/belo/callback` with the sandbox provider. Set the public `BELO_CLIENT_ID` as a GitHub dev variable, rerun the deployed component mode, sign in to the hosted wallet and choose **Connect belo**.
+
+Choose **List tools** after consent. To check the documented `account.balances` operation, enter that exact name in the owner form. The service checks the current authenticated schema and read-only annotation before requesting a balance and displays confirmation only. [belo agent capabilities](https://www.belo.app/agentic)
+
+Run **Deploy AWS dev** on `main` with **apply** cleared to inspect the Terraform plan. This initializes the remote state bucket. Select **apply** to provision the planned development resources. The workflow permits additive changes and retained ECS task revisions and blocks resource deletion. [Deployment workflow](.github/workflows/deploy-dev.yml)
 
 Use the [deployment role template](infra/iam/terraform-deploy-role.json) and [Terraform root](infra/terraform) for the dedicated dev account in `us-east-2`. GitHub expects environment `dev`, branch `main` and variables `AWS_ROLE_ARN` and `AWS_REGION`. The [identity workflow](.github/workflows/verify-aws-access.yml) is manually dispatched. The state bootstrap creates or verifies the versioned S3 bucket and configures encryption and public-access blocking.
 
@@ -112,7 +135,7 @@ terraform -chdir=infra/terraform init -backend-config="$backend_config" &&
 
 ### Shared flow — identity and approval
 
-🟢 DONE · Local owner sign-in, account binding, reservations, approval, rejection, expiry and synthetic reconciliation. 🟠 PENDING · Hosted owner authentication, per-user belo consent and settlement. Live quotes expire after 15 minutes. The user reviews the total, destination and fee and enters the email code on belo's approval page.
+🟢 DONE · Local owner sign-in, account binding, reservations, approval, rejection, expiry and synthetic reconciliation. 🟠 PENDING · Hosted owner sign-in verification, sandbox belo consent and settlement. Live quotes expire after 15 minutes. The user reviews the total, destination and fee and enters the email code on belo's approval page.
 
 ```mermaid
 flowchart LR

@@ -60,6 +60,7 @@ resource "aws_iam_role_policy" "payments" {
       Effect = "Allow"
       Action = [
         "dynamodb:ConditionCheckItem",
+        "dynamodb:DeleteItem",
         "dynamodb:DescribeTable",
         "dynamodb:GetItem",
         "dynamodb:PutItem",
@@ -67,6 +68,72 @@ resource "aws_iam_role_policy" "payments" {
         "dynamodb:UpdateItem"
       ]
       Resource = aws_dynamodb_table.payments.arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "gateway" {
+  name = "${local.name_prefix}-gateway-table"
+  role = aws_iam_role.task["hermes"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "GatewayTable"
+      Effect   = "Allow"
+      Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+      Resource = aws_dynamodb_table.gateway.arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "bedrock" {
+  count = try(length(var.gateway_deployment.bedrock_model_arns), 0) > 0 ? 1 : 0
+
+  name = "${local.name_prefix}-hermes-model"
+  role = aws_iam_role.task["hermes"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "UseConfiguredBedrockModels"
+      Effect   = "Allow"
+      Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      Resource = var.gateway_deployment.bedrock_model_arns
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "execution_secrets" {
+  count = length(local.deployments) > 0 ? 1 : 0
+
+  name = "${local.name_prefix}-execution-secrets"
+  role = aws_iam_role.task["execution"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "InjectConfiguredRuntimeSecrets"
+      Effect   = "Allow"
+      Action   = "secretsmanager:GetSecretValue"
+      Resource = [for secret in data.aws_secretsmanager_secret.runtime : secret.arn]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "belo_owner" {
+  count = length(data.aws_secretsmanager_secret.belo_owner)
+
+  name = "${local.name_prefix}-payments-belo-owner"
+  role = aws_iam_role.task["payments"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "StoreBeloOwnerToken"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"]
+      Resource = data.aws_secretsmanager_secret.belo_owner[0].arn
     }]
   })
 }

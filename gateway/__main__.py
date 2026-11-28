@@ -2,13 +2,14 @@ import argparse
 import os
 import sqlite3
 import subprocess
+import sys
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from .channel import Channel, Ledger, Webhook
-from .clients import BankAPI, Hermes, WhatsApp
-from .sol import SolTranscriber
+from .clients import BankAPI, BedrockIntent, Hermes, WhatsApp
+from .sol import SolSpeaker, SolTranscriber
 
 
 MAX_BODY = 1024 * 1024
@@ -65,14 +66,30 @@ def handler_for(webhook):
 def main():
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest="action", required=True)
-    subcommands.add_parser("link").add_argument("wa_id")
+    link = subcommands.add_parser("link")
+    link.add_argument("wa_id")
+    link.add_argument("--code-file", help="Write the invitation to a new owner-only file.")
     subcommands.add_parser("disconnect")
     subcommands.add_parser("serve")
     args = parser.parse_args()
     os.umask(0o077)
-    ledger = Ledger(os.environ["GATEWAY_DB"])
+    if os.getenv("GATEWAY_TABLE"):
+        import boto3
+        from .dynamo import DynamoLedger
+
+        ledger = DynamoLedger(os.environ["GATEWAY_TABLE"], boto3.client("dynamodb"))
+    else:
+        ledger = Ledger(os.environ["GATEWAY_DB"])
     if args.action == "link":
-        print(ledger.invite(args.wa_id))
+        if args.code_file:
+            with open(args.code_file, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as destination:
+                print(ledger.invite(args.wa_id), file=destination)
+        elif os.getenv("GATEWAY_TABLE"):
+            if not sys.stdout.isatty():
+                parser.error("Use an interactive owner terminal or --code-file to receive the pairing code.")
+            print(ledger.invite(args.wa_id))
+        else:
+            print(ledger.invite(args.wa_id))
         return
     if args.action == "disconnect":
         ledger.disconnect()
@@ -83,17 +100,27 @@ def main():
     hermes = None
     if os.environ.get("HERMES_PYTHON"):
         hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"))
+    classifier = hermes
+    if not hermes and os.getenv("GATEWAY_BEDROCK_MODEL"):
+        import boto3
+
+        classifier = BedrockIntent(boto3.client("bedrock-runtime"), os.environ["GATEWAY_BEDROCK_MODEL"])
     with ExitStack() as stack:
         provider = os.getenv("GATEWAY_STT_PROVIDER", "hermes")
+        tts_provider = os.getenv("GATEWAY_TTS_PROVIDER", "off")
+        if provider not in ("hermes", "sol") or tts_provider not in ("off", "sol"):
+            raise ValueError("Unsupported gateway speech provider.")
         transcriber = hermes
-        if provider == "sol":
+        speaker = None
+        if "sol" in (provider, tts_provider):
             from buildsol import Sol
 
             sol = stack.enter_context(Sol(api_key=os.environ["SOL_API_KEY"], timeout=60, max_retries=0))
-            transcriber = SolTranscriber(sol)
-        elif provider != "hermes":
-            raise ValueError("GATEWAY_STT_PROVIDER must be hermes or sol.")
-        channel = Channel(ledger, bank, whatsapp, hermes, os.environ["BANK_PUBLIC_URL"], transcriber)
+            if provider == "sol":
+                transcriber = SolTranscriber(sol)
+            if tts_provider == "sol":
+                speaker = SolSpeaker(sol, os.getenv("SOL_VOICE_ID"))
+        channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker)
         webhook = Webhook(os.environ["WHATSAPP_CLOUD_APP_SECRET"], os.environ["WHATSAPP_CLOUD_VERIFY_TOKEN"], phone, channel)
         address = (os.getenv("GATEWAY_HOST", "127.0.0.1"), int(os.getenv("GATEWAY_PORT", "8081")))
         server = stack.enter_context(ThreadingHTTPServer(address, handler_for(webhook)))

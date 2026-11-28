@@ -127,6 +127,54 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
                 self.assertNotIn(TOKEN, errors.getvalue())
 
+    def test_balance_check_requires_exact_unique_advertised_read_only_empty_contract(self):
+        model = {"name": belo.BALANCE_TOOL, "annotations": {"readOnlyHint": True},
+                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+        incompatible = [
+            [{**model, "name": "get_balance"}], [model, model],
+            [{**model, "annotations": {"readOnlyHint": 1}}],
+            [{**model, "annotations": {"readOnlyHint": True, "destructiveHint": True}}],
+            [{**model, "inputSchema": {"type": "object"}}],
+            [{**model, "inputSchema": {"type": "object", "properties": {"account": {"type": "string"}}}}],
+            [{**model, "inputSchema": {"type": "object", "properties": {}, "required": ["amount"]}}],
+            [{**model, "inputSchema": {"type": "object", "properties": {}, "$ref": "#/unsafe"}}],
+            [{**model, "execution": {"taskSupport": "required"}}], [],
+        ]
+        for tools in incompatible:
+            with self.subTest(tools=tools):
+                calls = self.responses(initialize(), Response(status=202), rpc(2, {"tools": tools}))
+                with self.assertRaises(belo.UnsupportedBalanceTool):
+                    belo.check_balance_access(TOKEN)
+                self.assertNotIn("tools/call", [c[4]["method"] for c in calls])
+
+        calls = self.responses(initialize(), Response(status=202), rpc(2, {"tools": [], "nextCursor": "page2"}),
+                               rpc(3, {"tools": [model]}), rpc(4, {"content": [], "structuredContent": {"private": True}}))
+        self.assertEqual(belo.check_balance_access(TOKEN), {"confirmed": True})
+        self.assertEqual(calls[-1][4], {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                        "params": {"name": "account.balances", "arguments": {}}})
+        self.assertEqual(calls[-1][5]["Mcp-Session-Id"], "demo-session-id")
+        calls = self.responses(initialize(), Response(status=202), rpc(2, {"tools": [model]}))
+        self.assertEqual(belo.discover(TOKEN), [belo.BALANCE_TOOL])
+        self.assertNotIn("tools/call", [c[4]["method"] for c in calls])
+
+    def test_balance_check_never_returns_provider_errors_or_private_payloads(self):
+        tool = {"name": belo.BALANCE_TOOL, "annotations": {"readOnlyHint": True},
+                "inputSchema": {"type": "object", "additionalProperties": False}}
+        for result in [{"content": [{"type": "text", "text": "private"}], "isError": True},
+                       {"content": []}, {"content": [{}]}, {"isError": False}]:
+            with self.subTest(result=result):
+                self.responses(initialize(), Response(status=202), rpc(2, {"tools": [tool]}), rpc(3, result))
+                with self.assertRaises(belo.DiscoveryError) as error:
+                    belo.check_balance_access(TOKEN)
+                self.assertNotIn("private", str(error.exception))
+
+    def test_library_deadline_applies_to_hosted_discovery(self):
+        calls = self.responses()
+        with patch.object(belo.time, "monotonic", side_effect=[100, 131]):
+            with self.assertRaisesRegex(belo.DiscoveryError, "timed out"):
+                belo.discover(TOKEN)
+        self.assertEqual(calls, [])
+
     def test_missing_or_malformed_token_prevents_network_use(self):
         calls = self.responses()
         for token in [None, "", "value\r\nAdditional: header"]:

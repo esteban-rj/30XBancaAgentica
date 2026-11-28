@@ -4,6 +4,7 @@ import os
 import re
 import signal
 import sys
+import time
 from contextlib import closing
 
 
@@ -15,10 +16,15 @@ DEADLINE = 30
 MAX_BYTES = 1024 * 1024
 MAX_PAGES = 32
 MAX_TOOLS = 4096
+BALANCE_TOOL = "account.balances"
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 
 class DiscoveryError(Exception):
+    pass
+
+
+class UnsupportedBalanceTool(DiscoveryError):
     pass
 
 
@@ -39,9 +45,17 @@ def result_for(message, request_id):
     return message["result"]
 
 
-def chunks(response):
+def remaining_time(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise DiscoveryError("Discovery timed out.")
+    return min(TIMEOUT, seconds)
+
+
+def chunks(response, deadline):
     total = 0
     while True:
+        remaining_time(deadline)
         block = response.read1(min(16384, MAX_BYTES - total + 1))
         if not block:
             return
@@ -51,10 +65,10 @@ def chunks(response):
         yield block
 
 
-def event_lines(response):
+def event_lines(response, deadline):
     pending = bytearray()
     after_cr = False
-    for block in chunks(response):
+    for block in chunks(response, deadline):
         if after_cr and block.startswith(b"\n"):
             block = block[1:]
         if not block:
@@ -70,11 +84,11 @@ def event_lines(response):
         pending.extend(block[start:])
 
 
-def stream_result(response, request_id):
+def stream_result(response, request_id, deadline):
     data = []
     event = b"message"
     first_line = True
-    for line in event_lines(response):
+    for line in event_lines(response, deadline):
         if first_line:
             line = line.removeprefix(b"\xef\xbb\xbf")
             first_line = False
@@ -98,14 +112,14 @@ def stream_result(response, request_id):
     raise DiscoveryError("Provider stream ended before the result.")
 
 
-def exchange(token, message, version=None, session=None):
+def exchange(token, message, deadline, version=None, session=None):
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
     if version:
         headers["MCP-Protocol-Version"] = version
     if session:
         headers["Mcp-Session-Id"] = session
-    with closing(http.client.HTTPSConnection(HOST, timeout=TIMEOUT)) as connection:
+    with closing(http.client.HTTPSConnection(HOST, timeout=remaining_time(deadline))) as connection:
         connection.request("POST", PATH, body=json.dumps(message).encode("utf-8"), headers=headers)
         with connection.getresponse() as response:
             if "id" not in message:
@@ -116,21 +130,47 @@ def exchange(token, message, version=None, session=None):
                 raise DiscoveryError(f"Provider returned HTTP {response.status} for discovery.")
             kind = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
             if kind == "application/json":
-                result = result_for(parse_json(b"".join(chunks(response))), message["id"])
+                result = result_for(parse_json(b"".join(chunks(response, deadline))), message["id"])
             elif kind == "text/event-stream":
-                result = stream_result(response, message["id"])
+                result = stream_result(response, message["id"], deadline)
             else:
                 raise DiscoveryError("Unsupported provider response type.")
             return result, response.getheader("Mcp-Session-Id")
 
 
+def permits_balance_check(tool):
+    annotations = tool.get("annotations")
+    if not isinstance(annotations, dict) or annotations.get("readOnlyHint") is not True:
+        return False
+    if annotations.get("destructiveHint", False) is not False:
+        return False
+    execution = tool.get("execution", {})
+    if not isinstance(execution, dict) or execution.get("taskSupport") == "required":
+        return False
+    schema = tool.get("inputSchema")
+    allowed = {"type", "properties", "required", "additionalProperties", "$schema", "description", "title"}
+    return (isinstance(schema, dict) and not set(schema).difference(allowed) and schema.get("type") == "object"
+            and ("properties" in schema or schema.get("additionalProperties") is False)
+            and schema.get("properties", {}) == {} and schema.get("required", []) == []
+            and schema.get("additionalProperties", False) is False)
+
+
 def discover(token):
+    return _catalog(token, check_balance=False)
+
+
+def check_balance_access(token):
+    return _catalog(token, check_balance=True)
+
+
+def _catalog(token, *, check_balance):
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token):
         raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": VERSIONS[0], "capabilities": {},
         "clientInfo": {"name": "30x-capability-discovery", "version": "1.0"}}}
-    info, session = exchange(token, initialize)
+    deadline = time.monotonic() + DEADLINE
+    info, session = exchange(token, initialize, deadline)
     version = info.get("protocolVersion")
     if version not in VERSIONS:
         raise DiscoveryError("Unsupported provider protocol version.")
@@ -139,13 +179,14 @@ def discover(token):
     capabilities = info.get("capabilities")
     if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
         raise DiscoveryError("Provider did not advertise tool discovery.")
-    exchange(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, version, session)
+    exchange(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline, version, session)
     names = set()
+    valid_balance = False
     cursors = set()
     params = {}
     for page in range(MAX_PAGES):
         message = {"jsonrpc": "2.0", "id": page + 2, "method": "tools/list", "params": params}
-        result, _ = exchange(token, message, version, session)
+        result, _ = exchange(token, message, deadline, version, session)
         items = result.get("tools")
         if not isinstance(items, list) or len(names) + len(items) > MAX_TOOLS:
             raise DiscoveryError("Invalid or oversized provider catalog.")
@@ -153,10 +194,27 @@ def discover(token):
             name = item.get("name") if isinstance(item, dict) else None
             if not isinstance(name, str) or not NAME.fullmatch(name) or token in name or name == session:
                 raise DiscoveryError("Provider returned an invalid tool name.")
+            if check_balance and name == BALANCE_TOOL:
+                if name in names:
+                    raise UnsupportedBalanceTool("Provider catalog contains an ambiguous balance tool.")
+                valid_balance = permits_balance_check(item)
             names.add(name)
         cursor = result.get("nextCursor")
         if cursor is None:
-            return sorted(names)
+            if not check_balance:
+                return sorted(names)
+            if not valid_balance:
+                raise UnsupportedBalanceTool("The provider did not advertise a compatible read-only balance tool.")
+            call = {"jsonrpc": "2.0", "id": page + 3, "method": "tools/call",
+                    "params": {"name": BALANCE_TOOL, "arguments": {}}}
+            reply, _ = exchange(token, call, deadline, version, session)
+            if reply.get("isError", False) is not False or not isinstance(reply.get("content"), list):
+                raise DiscoveryError("The provider did not confirm the balance read.")
+            has_text = any(isinstance(part, dict) and part.get("type") == "text" and
+                           isinstance(part.get("text"), str) and part["text"].strip() for part in reply["content"])
+            if not has_text and not isinstance(reply.get("structuredContent"), dict):
+                raise DiscoveryError("The provider returned no balance result.")
+            return {"confirmed": True}
         if not isinstance(cursor, str) or not 1 <= len(cursor) <= 4096 or cursor in cursors:
             raise DiscoveryError("Invalid or repeated provider pagination cursor.")
         cursors.add(cursor)

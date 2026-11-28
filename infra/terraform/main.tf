@@ -38,6 +38,22 @@ resource "aws_dynamodb_table" "payments" {
   }
 }
 
+resource "aws_dynamodb_table" "gateway" {
+  name         = "${local.name_prefix}-gateway"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled                 = true
+    recovery_period_in_days = 7
+  }
+}
+
 resource "aws_cloudwatch_log_group" "app" {
   for_each = local.services
 

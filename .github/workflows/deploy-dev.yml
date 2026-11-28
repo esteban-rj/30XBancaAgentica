@@ -3,6 +3,11 @@ name: Deploy AWS dev
 on:
   workflow_dispatch:
     inputs:
+      components:
+        description: Select the resources to deploy or publish images only
+        type: choice
+        default: foundation
+        options: [foundation, images, payments, whatsapp]
       apply:
         description: Apply the reviewed dev infrastructure changes
         type: boolean
@@ -21,7 +26,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: dev
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "0"
@@ -38,6 +43,7 @@ jobs:
           allowed-account-ids: "980354017787"
           role-session-name: terraform-${{ github.run_id }}
       - name: Install Terraform
+        if: inputs.components != 'images'
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --silent --show-error --location --retry 3 https://releases.hashicorp.com/terraform/1.16.7/terraform_1.16.7_linux_amd64.zip -o terraform.zip
@@ -45,13 +51,47 @@ jobs:
           mkdir -p bin
           unzip -qo terraform.zip terraform -d bin
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Publish application images
+        id: images
+        if: inputs.components != 'foundation'
+        run: bash scripts/publish-images.sh
+      - name: Prepare application configuration
+        if: inputs.components == 'payments' || inputs.components == 'whatsapp'
+        env:
+          DEV_COMPONENTS: ${{ inputs.components }}
+          PAYMENTS_DIGEST: ${{ steps.images.outputs.payments_digest }}
+          GATEWAY_DIGEST: ${{ steps.images.outputs.gateway_digest }}
+          BELO_CLIENT_ID: ${{ vars.BELO_CLIENT_ID }}
+          WHATSAPP_CLOUD_PHONE_NUMBER_ID: ${{ vars.WHATSAPP_CLOUD_PHONE_NUMBER_ID || secrets.WHATSAPP_CLOUD_PHONE_NUMBER_ID }}
+          WHATSAPP_GRAPH_VERSION: ${{ vars.WHATSAPP_GRAPH_VERSION }}
+          WHATSAPP_CLOUD_APP_SECRET: ${{ secrets.WHATSAPP_CLOUD_APP_SECRET }}
+          WHATSAPP_CLOUD_ACCESS_TOKEN: ${{ secrets.WHATSAPP_CLOUD_ACCESS_TOKEN }}
+          WHATSAPP_CLOUD_VERIFY_TOKEN: ${{ secrets.WHATSAPP_CLOUD_VERIFY_TOKEN }}
+          SOL_API_KEY: ${{ secrets.SOL_API_KEY }}
+          GATEWAY_STT_PROVIDER: ${{ vars.GATEWAY_STT_PROVIDER }}
+          GATEWAY_TTS_PROVIDER: ${{ vars.GATEWAY_TTS_PROVIDER }}
+          HERMES_BEDROCK_MODEL: ${{ vars.HERMES_BEDROCK_MODEL }}
+          BEDROCK_MODEL_ARNS: ${{ vars.BEDROCK_MODEL_ARNS }}
+        run: python3 scripts/runtime-config.py
       - name: Plan development resources
+        if: inputs.components != 'images'
         run: |
           bucket=$(bash infra/terraform/bootstrap-state.sh "$TF_VAR_aws_account_id")
           printf 'bucket = "%s"\nallowed_account_ids = ["%s"]\n' "$bucket" "$TF_VAR_aws_account_id" > "$RUNNER_TEMP/dev.hcl"
           terraform -chdir=infra/terraform init -lockfile=readonly -backend-config="$RUNNER_TEMP/dev.hcl"
-          terraform -chdir=infra/terraform plan -lock-timeout=3m -out="$RUNNER_TEMP/dev.tfplan"
-          terraform -chdir=infra/terraform show -json "$RUNNER_TEMP/dev.tfplan" | jq -e 'all(.resource_changes[]?; (.change.actions | index("delete")) == null)'
+          options=()
+          if [[ -f "$RUNNER_TEMP/runtime.tfvars.json" ]]; then
+            options+=("-var-file=$RUNNER_TEMP/runtime.tfvars.json")
+          fi
+          terraform -chdir=infra/terraform plan -lock-timeout=3m "${options[@]}" -out="$RUNNER_TEMP/dev.tfplan"
+          terraform -chdir=infra/terraform show -json "$RUNNER_TEMP/dev.tfplan" | jq -e 'all(.resource_changes[]?; (.change.actions | index("delete")) == null or (.type == "aws_ecs_task_definition" and .change.after.skip_destroy == true and (.change.actions | index("create")) != null))'
       - name: Apply development resources
-        if: inputs.apply
+        if: inputs.apply && inputs.components != 'images'
         run: terraform -chdir=infra/terraform apply -lock-timeout=3m "$RUNNER_TEMP/dev.tfplan"
+      - name: Verify public health and owner authentication
+        if: inputs.apply && (inputs.components == 'payments' || inputs.components == 'whatsapp')
+        run: |
+          endpoint=$(terraform -chdir=infra/terraform output -raw public_url)
+          curl --fail --silent --show-error --retry 8 --retry-all-errors --max-time 15 "$endpoint/health" | jq -e '.status == "ok"'
+          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$endpoint/api/state")" = 401
+          echo "Owner sign-in: $endpoint"
