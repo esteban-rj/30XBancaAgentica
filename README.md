@@ -6,8 +6,8 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The test WhatsApp Business Account routes messages to the Mac. An unpaired phone receives the pairing prompt. |
-| 🟠 PENDING | Confirm a balance reply to the paired phone by text and voice. Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac receives WhatsApp messages, pairs the phone and delivers live belo balances in response to text requests. |
+| 🟠 PENDING | Confirm the live balance reply to a voice request. Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
 
 ## Run the demo
 
@@ -60,7 +60,7 @@ flowchart TB
 
 The Mac uses its own SQLite ledger and phone binding. The test WhatsApp Business Account (WABA) directs this app's messages to the Mac with a per-account callback override. The app-level default and any other subscriptions require separate review. [Callback settings and rollback](docs/whatsapp.md#switch-the-meta-callback)
 
-🟠 PENDING · Confirm the paired-phone text and voice replies. Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
+🟠 PENDING · Confirm the live balance reply to a voice request from the paired phone. Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
 
 The legacy configuration and workflows are available at revision `e93c179` for operators maintaining the previous deployment. [AWS infrastructure and IAM template](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/infra) · [GitHub Actions workflows](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/.github/workflows)
 
@@ -192,7 +192,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-07 | Income replay, pot preview and approved synthetic funding | 🟢 DONE |
 | IT-08 | Synthetic invoice allocation and rejected exchange | 🟢 DONE |
 | IT-09 | Recurring-charge review and optional simulated freeze | 🟢 DONE |
-| IT-10 | Authorized belo OAuth and tool discovery in the local connector container | 🟠 PENDING |
+| IT-10 | Authorized belo OAuth and tool discovery in the local connector container | 🟢 DONE |
 | IT-11 | Synthetic exchange and separately approved supplier invoice | 🟢 DONE |
 | IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
 | IT-13 | Pair a verified phone, read the synthetic balance by text and repeat the request with a WhatsApp voice note | 🟠 PENDING |
@@ -212,6 +212,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
 | 🟠 PENDING | Verify the Mac webhook cutover with a new voice note and a reply to the paired phone. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
-| 🟠 PENDING | Confirm the live WhatsApp balance reply with the account holder. |
+| 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
