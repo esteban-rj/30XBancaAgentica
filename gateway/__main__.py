@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -10,8 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from .channel import Channel, Ledger, Webhook
-from .clients import BankAPI, BedrockIntent, Hermes, WhatsApp
+from .clients import BankAPI, BedrockIntent, BelocitoClient, Hermes, HermesIntentClient, WhatsApp
 from .connector import POLL, RESULT, connector_bearer
+from .demo_tools import DEMO_PATH
 from .openai_speech import OpenAIDirectTranscriber
 from .sol import SolSpeaker, SolTranscriber
 
@@ -48,14 +50,20 @@ def handler_for(webhook):
 
         def do_POST(self):
             connector_request = self.path in (POLL, RESULT)
-            if not connector_request and urlsplit(self.path).path != "/whatsapp/webhook":
+            demo_read = self.path == DEMO_PATH
+            if not (connector_request or demo_read) and urlsplit(self.path).path != "/whatsapp/webhook":
                 return self.respond(404, "Not found")
             limit = MAX_BODY
-            if connector_request:
+            if connector_request or demo_read:
                 if webhook.channel is None:
                     return self.respond(503, "WhatsApp gateway setup is incomplete")
                 authorization = self.headers.get_all("Authorization", [])
-                bearer = connector_bearer(authorization[0]) if len(authorization) == 1 else None
+                header = authorization[0] if len(authorization) == 1 else ""
+                if demo_read:
+                    match = re.fullmatch(r"Bearer ([0-9a-f]{64})", header)
+                    bearer = match[1] if match else None
+                else:
+                    bearer = connector_bearer(header)
                 if not bearer:
                     return self.respond(401, "Unauthorized")
                 if self.headers.get_content_type() != "application/json":
@@ -73,12 +81,18 @@ def handler_for(webhook):
             body = self.rfile.read(length)
             if len(body) != length:
                 return self.respond(400, "Incomplete body")
-            if connector_request:
+            if connector_request or demo_read:
                 try:
                     data = json.loads(body)
                 except (ValueError, UnicodeError, RecursionError):
                     return self.respond(400, "Invalid JSON")
-                code, result = webhook.channel.connector.exchange(self.path, bearer, data)
+                try:
+                    if demo_read:
+                        code, result = webhook.channel.demo_reads.read(bearer, data)
+                    else:
+                        code, result = webhook.channel.connector.exchange(self.path, bearer, data)
+                except (OSError, HTTPException, ValueError):
+                    return self.respond(503, "Read unavailable")
                 return self.respond(code, json.dumps(result), "application/json")
             try:
                 code, message = webhook.receive(body, self.headers.get("X-Hub-Signature-256"))
@@ -137,7 +151,12 @@ def configure_webhook(ledger, stack):
             transcriber = SolTranscriber(sol)
         if tts_provider == "sol":
             speaker = SolSpeaker(sol, os.getenv("SOL_VOICE_ID"))
-    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker)
+    intent_url = os.getenv("HERMES_INTENT_URL")
+    interpreter = HermesIntentClient(intent_url, audit=audit) if intent_url else None
+    agent_url = os.getenv("HERMES_AGENT_URL")
+    agent = BelocitoClient(agent_url, audit=audit) if agent_url else None
+    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker,
+                      interpreter=interpreter, agent=agent)
     if provider == "off":
         channel.transcriber = None
     return Webhook(secret, verify, phone, channel, audit=audit)

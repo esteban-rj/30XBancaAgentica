@@ -26,10 +26,10 @@ jobs:
 
   local-compose:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify local payments and webhook ingress
+      - name: Verify local payments, private Hermes and webhook ingress
         run: python3 scripts/check_local_compose.py

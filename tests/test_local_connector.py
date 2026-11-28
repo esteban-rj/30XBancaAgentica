@@ -99,6 +99,7 @@ class MacConnectorTests(unittest.TestCase):
         with patch.dict(connector.os.environ, env), patch.object(connector, "select_client", return_value="issued-client") as select, \
                 patch.object(connector, "authorize_local", return_value=grant) as consent, \
                 patch.object(connector, "verify_balance_tool"), patch.object(connector.time, "monotonic", return_value=7), \
+                patch.object(connector, "grant_broker") as broker, \
                 patch.object(connector.secrets, "token_urlsafe", return_value=KEY), \
                 patch.object(connector, "serve", side_effect=KeyboardInterrupt) as serve, \
                 redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
@@ -106,6 +107,8 @@ class MacConnectorTests(unittest.TestCase):
         select.assert_called_once_with(Path("/data"), None, True, "issued-client")
         consent.assert_called_once_with("issued-client", 8765, None, compose_callback=True)
         serve.assert_called_once_with(TOKEN, 60, KEY, mode="compose")
+        broker.assert_called_once_with(pairing_digest(SENDER, KEY), TOKEN, "account:read", 67)
+        broker.return_value.__exit__.assert_called_once()
 
     def test_forwarded_callback_accepts_only_the_registered_host(self):
         statuses = []
