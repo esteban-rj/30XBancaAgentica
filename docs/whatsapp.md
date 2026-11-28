@@ -29,19 +29,26 @@ Open **Settings → Environments → dev** in the project repository. Enter thes
 3. Copy the actual **Owner sign-in** URL from the successful workflow and append `/whatsapp/webhook`. The full address has the form `https://<api-id>.execute-api.us-east-2.amazonaws.com/whatsapp/webhook`.
 4. In **WhatsApp → Configuration → Webhooks**, enter that callback and the same **Verify token**. Select **Verify and save**. In **Manage webhook fields**, subscribe to **messages** on the **WhatsApp Business Account** object. If real incoming messages do not arrive, verify that this app is subscribed to this WABA with `GET /<WABA-ID>/subscribed_apps` in Meta's Graph API Explorer. An authorized business administrator can subscribe it with `POST /<WABA-ID>/subscribed_apps` using the correct app and WABA. [Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview/) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)
 
-## Pair your phone and try a payment
+## Pair your phone and test text and voice
 
-1. Open AWS CloudShell in **Ohio** under the test account with operator access to the gateway table. From a checkout of this project with Python and boto3, run the following, substituting the verified recipient's WhatsApp sender ID including country code, digits only.
+1. On the phone you verified in Meta, open the WhatsApp conversation where the test sender sent the first message. Type `saldo`. An unlinked phone receives a request for a pairing code. If the agent returns your demo balance, your phone is already linked and you can skip to step 4.
+2. Once the agent asks for a code, open **AWS CloudShell → Ohio (us-east-2)** in the test account with operator access to the gateway table. In a fresh CloudShell checkout, run the following. Enter your **own WhatsApp number** at the prompt, including the country code, using digits only. The **Phone Number ID** in Meta identifies the business sender.
 
    ```sh
-   export AWS_DEFAULT_REGION=us-east-2
-   export GATEWAY_TABLE=30x-banca-dev-gateway
-   python3 -m gateway link YOUR_WHATSAPP_SENDER_ID
+   git clone --depth 1 https://github.com/esteban-rj/30XBancaAgentica.git
+   cd 30XBancaAgentica
+   read -rp 'Your WhatsApp number with country code: ' wa_sender
+   AWS_DEFAULT_REGION=us-east-2 GATEWAY_TABLE=30x-banca-dev-gateway python3 -m gateway link "$wa_sender"
    ```
 
-2. From that phone, message the Meta test sender with `vincula CODE` within ten minutes. Send `saldo` to check the linked synthetic wallet. An owner can revoke the binding with `python3 -m gateway disconnect`.
-3. Send the voice note “Paga Internet, noventa y cinco mil pesos.” When prompted, type `paga Internet COP 95.000`. The gateway creates a proposal and returns its approval link.
-4. Open the link on your phone. The authorized test-account owner retrieves `BANK_OWNER_SECRET` from **AWS Secrets Manager → 30x-banca-dev-payments-runtime → Retrieve secret value** and signs in on the HTTPS wallet page. Keep that key in the owner's password manager. Review the payee, amount, fee and remaining budget before choosing **Approve payment**. Use `estado OPERATION_ID` for the receipt.
+3. In that same WhatsApp conversation, send `vincula CODE`, replacing `CODE` with the exact value CloudShell printed. It expires in ten minutes and works once, from the designated phone. Wait for “Este número quedó vinculado a la billetera de demostración.” Then type `saldo` to read the balance and available budget in COP.
+4. Hold the WhatsApp microphone, say **“Saldo”** and send the voice note. With transcription working, the expected reply is the same balance and budget. The default response is text. Spoken replies require the optional Sol text-to-speech configuration.
+
+**If the first text gets no reply:** In Meta's WhatsApp setup, check the verified recipient, the `messages` field subscription and the app's subscription to the test WABA. The app dashboard shows which deliveries are available in its current publication mode. A dashboard test can succeed while phone-originated messages are unavailable. Check the gateway's access token if AWS receives the incoming message but the reply never reaches your phone. [Meta's test phone walkthrough](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
+
+**Optional payment test:** Record “Paga Internet, noventa y cinco mil pesos.” When the agent asks for the details in writing, type `paga Internet COP 95.000`. The gateway creates a synthetic proposal and returns its approval link. The authorized test-account owner can open that link, sign in with `BANK_OWNER_SECRET` from **AWS Secrets Manager → 30x-banca-dev-payments-runtime**, and review the payee, amount, fee and remaining budget before choosing **Approve payment**. Use `estado OPERATION_ID` for the receipt.
+
+To unlink your phone, send `desvincula` from the linked number. The wallet owner can also run `AWS_DEFAULT_REGION=us-east-2 GATEWAY_TABLE=30x-banca-dev-gateway python3 -m gateway disconnect` from the checkout.
 
 ## Refresh a temporary Meta token
 

@@ -6,8 +6,8 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval page and the signed WhatsApp webhook on AWS. |
-| 🟠 PENDING | Meta subscription, end-to-end phone delivery, hosted owner sign-in, provider consent and live financial operations. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval page, signed WhatsApp webhook on AWS and the Meta `messages` field subscription. |
+| 🟠 PENDING | End-to-end phone delivery, hosted owner sign-in, provider consent and live financial operations. |
 
 ## Run the demo
 
@@ -69,7 +69,7 @@ The challenge accepts synthetic data and requires user-defined rules, human appr
 
 ### Connect the gateway
 
-Follow the [WhatsApp test-number setup](docs/whatsapp.md) for Meta registration, GitHub settings, AWS deployment, phone pairing and a complete voice payment.
+Follow the [WhatsApp test-number setup](docs/whatsapp.md) for Meta registration and AWS deployment. Once the webhook is connected, [pair your phone and test text and voice](docs/whatsapp.md#pair-your-phone-and-test-text-and-voice).
 
 Set the same `BANK_SERVICE_TOKEN` in both process environments before starting the services. The local demo uses a single linked wallet. Set the following variables for the gateway.
 
@@ -223,6 +223,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | IT-10 | Authorized belo OAuth and tool discovery from Fargate | 🟠 PENDING |
 | IT-11 | Synthetic exchange and separately approved supplier invoice | 🟢 DONE |
 | IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
+| IT-13 | Pair a verified phone, read the synthetic balance by text and repeat the request with a WhatsApp voice note | 🟠 PENDING |
 
 ## Fixes
 
