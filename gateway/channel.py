@@ -286,7 +286,12 @@ class Channel:
         if action == "payment":
             return CLARIFY_ES if spanish else CLARIFY
         if action == "help":
-            return HELP_ES if spanish else HELP
+            if spanish:
+                return ("Soy el asistente de 30X Agentic Banking. Puedes escribirme o enviarme una nota de voz "
+                        "para consultar tus saldos en belo. También puedo mostrarte el presupuesto y el estado "
+                        "de los pagos de la billetera de prueba.")
+            return ("I'm the 30X Agentic Banking assistant. You can send me a text or a voice note to check "
+                    "your belo balances. I can also show you the demo wallet's budget and payment status.")
         return ASK_ES if spanish else ASK_EN
 
     def status_reply(self, reference, spanish):

@@ -69,6 +69,36 @@ The legacy configuration and workflows are available at revision `e93c179` for o
 
 ## Use case flows
 
+### How Hermes and the Python gateway handle a message
+
+The gateway verifies Meta's signature and the sender's pairing. It handles pairing codes and explicit written payment proposals locally. For ordinary messages from the paired phone, Hermes returns a structured intent. The gateway chooses the reply and reads account data only when the validated action calls for it.
+
+```mermaid
+sequenceDiagram
+    participant W as WhatsApp
+    participant G as Python gateway on the Mac
+    participant H as Private Hermes service
+    participant O as OpenAI
+    participant B as belo via local connector
+    W->>G: Signed message from paired phone
+    opt Voice note
+        G->>O: Transcribe audio with gpt-transcribe
+        O-->>G: Transcript
+    end
+    G->>H: Send text or transcript
+    H->>O: Interpret with gpt-5.4-mini
+    O-->>H: Action, language and optional currency or reference
+    H-->>G: Structured intent
+    G->>G: Validate intent
+    alt Who are you? (help)
+        G-->>W: Introduce the 30X assistant in the sender's language
+    else How much BTC do I hold? (asset_balance)
+        G->>B: Request balances for the linked account
+        B-->>G: Available balances by currency
+        G-->>W: Return the reported BTC balance or its availability
+    end
+```
+
 ### Read your belo balance from WhatsApp
 
 Start the connector and authorize `account:read` in a browser on the Mac. The paired phone selects this connector by sending the command printed in its Terminal. Each `saldo` requests a fresh balance. [Mac setup and verification](docs/belo-local.md)
@@ -211,6 +241,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-18 | Recognize a spoken BTC balance request, read the linked belo account and deliver the BTC-only reply to the paired phone | 🟢 DONE |
 | IT-19 | Interpret free-form text and a Spanish voice note with Hermes and OpenAI, and select the requested currency from a synthetic account | 🟢 DONE |
 | IT-20 | Interpret requests from the paired phone by text and by voice, read from the live belo connector and deliver the replies through WhatsApp | 🟢 DONE |
+| IT-21 | Introduce the assistant in the sender's language when a text or voice message asks who it is, without a balance lookup | 🟢 DONE |
 
 ## Fixes
 
@@ -223,6 +254,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
 | 🟢 DONE | Deliver the live BTC balance to the paired phone after a spoken WhatsApp request. |
 | 🟢 DONE | Use Hermes and OpenAI to interpret paired text and voice requests and select a reported currency by its code. |
+| 🟢 DONE | Answer questions about the assistant's identity and capabilities with a 30X introduction. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 

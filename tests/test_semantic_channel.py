@@ -45,6 +45,27 @@ class SemanticChannelTests(unittest.TestCase):
     def connect(self):
         self.text("conecta belo " + self.digest, "connect")
 
+    def test_help_introduces_the_agent_in_the_language_of_text_or_voice(self):
+        self.connect()
+        cases = (
+            ("es", self.text, "¡Hola! ¿Me cuentas quién eres y qué haces?", r"(?i)\b(?:soy|me llamo)\b"),
+            ("en", self.voice, "Hey there, could you introduce yourself?", r"(?i)\b(?:I am|I['’]m|my name is)\b"),
+        )
+        for language, deliver, original, introduction in cases:
+            with self.subTest(language=language):
+                self.model.interpret.reset_mock()
+                self.model.interpret.return_value = intent("help", language=language)
+                reply = deliver(original, "intro-" + language)
+                self.model.interpret.assert_called_once_with(original)
+                self.assertRegex(reply, introduction)
+                self.assertIn("30X Agentic Banking", reply)
+                self.assertRegex(reply, r"(?i)\bbelo\b")
+                self.wa.send.assert_called_with(OWNER, reply)
+        self.speech.transcribe.assert_called_once()
+        self.speech.classify.assert_not_called()
+        self.assertFalse(self.bank.mock_calls)
+        self.assertFalse(self.relay.mock_calls)
+
     def test_text_and_transcript_use_one_interpreter_and_exact_denomination(self):
         self.connect()
         self.model.interpret.return_value = intent("asset_balance", "LINK", language="en")
