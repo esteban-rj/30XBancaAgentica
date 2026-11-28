@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from threading import Lock
 from urllib.parse import parse_qs
 
 from banking.balance_data import SYMBOL
@@ -105,6 +106,7 @@ class Channel:
         self.interpreter = interpreter
         self.agent = agent
         self.linked_balances = LinkedBalanceWindow(self.connector)
+        self.delivery_locks = tuple(Lock() for _ in range(32))
 
     def handle(self, event, *, signed_timestamp=None):
         sender = event.get("from")
@@ -113,6 +115,10 @@ class Channel:
             return
         if not isinstance(message_id, str) or not 0 < len(message_id) <= 256:
             return
+        with self.delivery_locks[hash(message_id) % len(self.delivery_locks)]:
+            self.deliver(sender, message_id, event, signed_timestamp)
+
+    def deliver(self, sender, message_id, event, signed_timestamp):
         agent_reply = None
         with self.ledger.transaction(message_id) as state:
             if state.delivery is None:
