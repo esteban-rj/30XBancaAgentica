@@ -88,6 +88,94 @@
         }
       }
     },
+    "ApiGatewayDeployPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": "30x-banca-dev-api-gateway-deploy",
+        "Description": "Deployment permissions for the AWS-managed HTTPS endpoint in the dedicated test account.",
+        "Roles": [{"Ref": "DeployRole"}],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "CreateTaggedHttpApi",
+              "Effect": "Allow",
+              "Action": "apigateway:POST",
+              "Resource": {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis"},
+              "Condition": {"StringEquals": {
+                "apigateway:Request/ApiName": "30x-banca-dev-https",
+                "aws:RequestTag/Name": "30x-banca-dev-https",
+                "aws:RequestTag/Project": "30x-banca",
+                "aws:RequestTag/Environment": "dev"
+              }}
+            },
+            {
+              "Sid": "CreateTaggedGatewayNetworkAndStage",
+              "Effect": "Allow",
+              "Action": ["apigateway:POST", "apigateway:PUT"],
+              "Resource": [
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/vpclinks"},
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages"}
+              ],
+              "Condition": {"StringEquals": {
+                "aws:RequestTag/Name": "30x-banca-dev-https",
+                "aws:RequestTag/Project": "30x-banca",
+                "aws:RequestTag/Environment": "dev"
+              }}
+            },
+            {
+              "Sid": "TagGatewayResourcesAtCreation",
+              "Effect": "Allow",
+              "Action": "apigateway:TagResource",
+              "Resource": [
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/vpclinks"},
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages"}
+              ],
+              "Condition": {"StringEquals": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}}
+            },
+            {
+              "Sid": "ManageTaggedGatewayResources",
+              "Effect": "Allow",
+              "Action": ["apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"],
+              "Resource": [
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*"},
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/vpclinks/*"}
+              ],
+              "Condition": {"StringEquals": {
+                "aws:ResourceTag/Name": "30x-banca-dev-https",
+                "aws:ResourceTag/Project": "30x-banca",
+                "aws:ResourceTag/Environment": "dev"
+              }}
+            },
+            {
+              "Sid": "CreateHttpApiRoutesAndIntegrations",
+              "Effect": "Allow",
+              "Action": "apigateway:POST",
+              "Resource": [
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/integrations"},
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/routes"}
+              ]
+            },
+            {
+              "Sid": "ManageHttpApiRoutesAndIntegrations",
+              "Effect": "Allow",
+              "Action": ["apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"],
+              "Resource": [
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/integrations/*"},
+                {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/routes/*"}
+              ]
+            },
+            {
+              "Sid": "BootstrapApiGatewayServiceRole",
+              "Effect": "Allow",
+              "Action": "iam:CreateServiceLinkedRole",
+              "Resource": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"},
+              "Condition": {"StringEquals": {"iam:AWSServiceName": "ops.apigateway.amazonaws.com"}}
+            }
+          ]
+        }
+      }
+    },
     "DeployRole": {
       "Type": "AWS::IAM::Role",
       "Properties": {

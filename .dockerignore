@@ -1,0 +1,7 @@
+**
+!banking
+!banking/**
+!gateway
+!gateway/**
+**/__pycache__/
+**/*.pyc

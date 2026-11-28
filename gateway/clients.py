@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,12 +15,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024):
+def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024, content_type="application/json"):
     headers = {"Authorization": "Bearer " + token}
     data = None
     if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        headers["Content-Type"] = content_type
     req = Request(url, data, headers)
     with build_opener(NoRedirect()).open(req, timeout=12) as response:
         raw = response.read(limit + 1)
@@ -66,6 +67,26 @@ class WhatsApp:
             "text": {"body": text, "preview_url": False}
         })
 
+    def send_voice(self, sender, audio):
+        if not audio or len(audio) > 16 * 1024 * 1024:
+            raise ValueError("Voice reply exceeds the WhatsApp media limit.")
+        boundary = "voice-" + secrets.token_hex(16)
+        parts = [
+            'Content-Disposition: form-data; name="messaging_product"\r\n\r\nwhatsapp'.encode(),
+            'Content-Disposition: form-data; name="type"\r\n\r\naudio/ogg'.encode(),
+            b'Content-Disposition: form-data; name="file"; filename="reply.ogg"\r\nContent-Type: audio/ogg\r\n\r\n' + audio,
+        ]
+        marker = b"--" + boundary.encode()
+        body = b"".join(marker + b"\r\n" + part + b"\r\n" for part in parts) + marker + b"--\r\n"
+        base = self.base + "/" + self.phone_id
+        result = self.transport(base + "/media", self.token, body, content_type="multipart/form-data; boundary=" + boundary)
+        media_id = result.get("id")
+        if not isinstance(media_id, str) or not media_id.isdigit():
+            raise ValueError("Meta did not return a media ID.")
+        self.transport(base + "/messages", self.token, {
+            "messaging_product": "whatsapp", "to": sender, "type": "audio", "audio": {"id": media_id, "voice": True},
+        })
+
     def audio(self, media_id):
         info = self.transport(self.base + "/" + media_id + "?phone_number_id=" + self.phone_id, self.token)
         url = urlsplit(info["url"])
@@ -75,6 +96,28 @@ class WhatsApp:
                 or not str(info.get("mime_type", "")).lower().startswith("audio/ogg")):
             raise ValueError("Invalid WhatsApp voice media response.")
         return self.transport(info["url"], self.token, binary=True, limit=16 * 1024 * 1024)
+
+
+class BedrockIntent:
+    def __init__(self, client, model):
+        self.client = client
+        self.model = model
+
+    def classify(self, content):
+        try:
+            response = self.client.converse(
+                modelId=self.model,
+                system=[{"text": "Classify this wallet query as balance, payment or help. Reply with one label."}],
+                messages=[{"role": "user", "content": [{"text": content}]}],
+                inferenceConfig={"maxTokens": 16},
+            )
+            if response.get("stopReason") != "end_turn":
+                return "help"
+            blocks = response["output"]["message"]["content"]
+            label = blocks[0].get("text", "").strip().lower() if len(blocks) == 1 else "help"
+        except Exception:
+            return "help"
+        return label if label in ("balance", "payment") else "help"
 
 
 class Hermes:

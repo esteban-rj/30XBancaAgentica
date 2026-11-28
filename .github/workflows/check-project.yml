@@ -16,5 +16,33 @@ jobs:
           persist-credentials: false
       - name: Check repository rules
         run: python3 scripts/check_project.py
+      - name: Prepare the integration test environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/banking-tests"
+          "$RUNNER_TEMP/banking-tests/bin/pip" install 'moto[dynamodb,secretsmanager]==5.2.6' boto3==1.44.13 buildsol==0.1.1
+          echo "$RUNNER_TEMP/banking-tests/bin" >> "$GITHUB_PATH"
       - name: Run unit tests
         run: python3 -m unittest discover -s tests
+
+  containers:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [payments, gateway]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build service
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: docker build --target "$SERVICE" -t banking-service .
+      - name: Verify payments image
+        if: matrix.service == 'payments'
+        run: docker run --rm banking-service python -c 'import boto3, banking.server, banking.belo_hosted'
+      - name: Verify gateway image
+        if: matrix.service == 'gateway'
+        run: |
+          docker run --rm banking-service -c 'import boto3, buildsol, gateway.channel'
+          docker run --rm --workdir /opt/hermes --entrypoint /opt/hermes/.venv/bin/python banking-service -c 'from agent.auxiliary_client import call_llm; from tools.transcription_tools import transcribe_audio'

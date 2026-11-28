@@ -2,14 +2,11 @@ import hashlib
 import hmac
 import json
 import re
-import secrets
-import sqlite3
-import time
-from contextlib import closing, contextmanager
 from urllib.parse import parse_qs
 
 
-SENDER = re.compile(r"[0-9]{5,20}")
+from .store import Ledger, SENDER
+
 REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 PAYEE = r"([^\W\d_](?:[^\W\d_]|[ &'’-]){0,63}?)"
 DIGITS = r"[1-9][0-9]{0,11}"
@@ -22,65 +19,16 @@ HELP = "Send “balance”, “status OPERATION_ID”, or an exact payment reque
 LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CODE” from the designated number."
 
 
-class Ledger:
-    def __init__(self, path, clock=time.time):
-        self.path = path
-        self.clock = clock
-        with self.transaction() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS binding (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
-                    sender TEXT, invite TEXT, digest TEXT, expires INTEGER
-                );
-                INSERT OR IGNORE INTO binding(singleton) VALUES(1);
-                CREATE TABLE IF NOT EXISTS deliveries (
-                    message_id TEXT PRIMARY KEY, sender TEXT NOT NULL, reply TEXT
-                );
-            """)
-
-    @contextmanager
-    def transaction(self):
-        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            yield db
-
-    def invite(self, sender):
-        if not SENDER.fullmatch(sender):
-            raise ValueError("Use the WhatsApp sender ID including country code, digits only.")
-        code = secrets.token_urlsafe(24)
-        digest = hashlib.sha256(code.encode()).hexdigest()
-        with self.transaction() as db:
-            if db.execute("SELECT sender FROM binding").fetchone()[0]:
-                raise ValueError("Disconnect the current wallet binding before issuing another invitation.")
-            db.execute("UPDATE binding SET invite=?, digest=?, expires=?", (sender, digest, self.clock() + 600))
-        return code
-
-    def disconnect(self):
-        with self.transaction() as db:
-            self.revoke(db)
-
-    @staticmethod
-    def revoke(db):
-        db.execute("UPDATE deliveries SET reply=NULL WHERE reply IS NOT NULL")
-        db.execute("UPDATE binding SET sender=NULL,invite=NULL,digest=NULL,expires=NULL")
-
-    def redeem(self, db, sender, code):
-        digest = hashlib.sha256(code.encode()).hexdigest()
-        result = db.execute(
-            "UPDATE binding SET sender=?,invite=NULL,digest=NULL,expires=NULL "
-            "WHERE sender IS NULL AND invite=? AND digest=? AND expires>?",
-            (sender, sender, digest, self.clock()),
-        )
-        return result.rowcount == 1
-
-
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None):
+    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
         self.hermes = hermes
-        self.transcriber = transcriber or hermes
+        self.transcriber = transcriber
+        if transcriber is None and hasattr(hermes, "transcribe"):
+            self.transcriber = hermes
+        self.speaker = speaker
         self.public_url = public_url.rstrip("/")
 
     def handle(self, event):
@@ -90,20 +38,42 @@ class Channel:
             return
         if not isinstance(message_id, str) or not 0 < len(message_id) <= 256:
             return
-        with self.ledger.transaction() as db:
-            known = db.execute("SELECT sender FROM deliveries WHERE message_id=?", (message_id,)).fetchone()
-            if not known:
-                reply = self.reply(db, sender, message_id, event)
-                db.execute("INSERT INTO deliveries VALUES(?,?,?)", (message_id, sender, reply))
-            elif known[0] != sender:
+        with self.ledger.transaction(message_id) as state:
+            if state.delivery is None:
+                reply = self.reply(state, sender, message_id, event)
+                state.delivery = {"sender": sender, "reply": reply, "generation": state.binding.get("generation", 0)}
+            elif state.delivery["sender"] != sender:
                 return
-        with self.ledger.transaction() as db:
-            reply = db.execute("SELECT reply FROM deliveries WHERE message_id=?", (message_id,)).fetchone()[0]
-            if reply is not None:
-                self.whatsapp.send(sender, reply)
-                db.execute("UPDATE deliveries SET reply=NULL WHERE message_id=?", (message_id,))
+        with self.ledger.transaction(message_id) as state:
+            delivery = state.delivery
+            reply = delivery["reply"]
+            if reply is None:
+                return
+            if delivery["generation"] != state.binding.get("generation", 0):
+                delivery["reply"] = None
+                return
+            state.check()
+            self.whatsapp.send(sender, reply)
+            delivery["reply"] = None
+            generation = delivery["generation"]
+        if self.speaker and event.get("type") == "audio":
+            with self.ledger.transaction() as state:
+                if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
+                    self.voice_reply(sender, reply, state.check)
 
-    def reply(self, db, sender, message_id, event):
+    def voice_reply(self, sender, text, check):
+        if not re.search(r"^(Escribe|Saldo|Revisa|No encontré)| Estado: ", text):
+            return
+        spoken = re.sub(r" (Referencia|Comprobante): [A-Za-z0-9_-]+\.", "", text)
+        spoken = re.sub(r"Revisa y decide aquí: https?://\S+", "Consulta el enlace en el mensaje de texto.", spoken)
+        try:
+            audio = self.speaker.synthesize(spoken)
+            check()
+            self.whatsapp.send_voice(sender, audio)
+        except (OSError, ValueError, TimeoutError):
+            return
+
+    def reply(self, state, sender, message_id, event):
         kind = event.get("type")
         data = event.get(kind) if isinstance(kind, str) else None
         data = data if isinstance(data, dict) else {}
@@ -112,19 +82,20 @@ class Channel:
         command = content.casefold()
         if command.startswith(("link ", "vincula ")):
             spanish = command.startswith("vincula ")
-            if self.ledger.redeem(db, sender, content.split(maxsplit=1)[1]):
+            if state.redeem(sender, content.split(maxsplit=1)[1], self.ledger.clock()):
                 return ("Este número quedó vinculado a la billetera de demostración. " + HELP_ES
                         if spanish else "This number is now linked to the demo wallet. " + HELP)
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
-        if db.execute("SELECT sender FROM binding").fetchone()[0] != sender:
+        if state.binding.get("sender") != sender:
             if command.startswith(("saldo", "paga", "estado", "presupuesto")):
                 return "Pide un código de vinculación al titular y escribe «vincula CÓDIGO» desde el número autorizado."
             return LINK
         if command in ("disconnect", "desvincula"):
-            self.ledger.revoke(db)
+            state.revoke()
             if command == "desvincula":
                 return "Este número quedó desvinculado de la billetera de demostración."
             return "This number has been disconnected from the demo wallet."
+        state.check()
         if kind == "audio":
             if not self.transcriber or not str(data.get("mime_type", "")).lower().startswith("audio/ogg"):
                 return "Please send your request as text. Escribe tu solicitud. " + HELP
@@ -134,6 +105,7 @@ class Channel:
             content = self.transcriber.transcribe(self.whatsapp.audio(media_id))
         if not isinstance(content, str) or not content or len(content) > 4096:
             return HELP_ES + " / " + HELP
+        state.check()
         content = content.strip()
         command = content.casefold()
         spanish = bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero)\b", command))
@@ -166,6 +138,7 @@ class Channel:
         if self.hermes:
             intent = self.hermes.classify(content)
             if intent == "balance":
+                state.check()
                 return self.balance(spanish)
             if intent == "payment":
                 return clarification

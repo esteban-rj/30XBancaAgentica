@@ -139,7 +139,7 @@ class Ledger:
             totals = self._totals()
             if limit < totals["spent"] + totals["reserved"]:
                 raise ValueError("The limit must cover settled spending and current reservations")
-            self.db.execute("UPDATE wallet SET budget_limit=? WHERE id=1", (limit,))
+            self._set_wallet(budget_limit=limit)
             return self._state()
 
     def _existing(self, request_id, payload):
@@ -226,7 +226,7 @@ class Ledger:
     def _credit_cop(self, amount):
         totals = self._totals()
         _integer(totals["balance"] + amount + totals["usd_reserved"] * EXCHANGE_RATE, "resulting COP balance")
-        self.db.execute("UPDATE wallet SET balance=balance+? WHERE id=1", (amount,))
+        self._set_wallet(balance=totals["balance"] + amount)
 
     def allocate_income(self, request_id, invoice, amount, percent, currency="USD", invoice_amount=None):
         invoice = _label(invoice, "invoice")
@@ -241,18 +241,17 @@ class Ledger:
             existing = self._existing(request_id, payload)
             if existing:
                 return existing
-            matched = self.db.execute("SELECT 1 FROM invoices WHERE id=? AND direction='incoming'",
-                                      (invoice,)).fetchone()
+            matched = self._incoming_invoice(invoice)
             if expected != amount or matched:
                 return self._create(request_id, payload, "allocation", invoice, amount, currency, "review",
                                     "Confirm the matching invoice", details={"invoice_amount": expected})
             tax = amount * percent // 100
-            _integer(self._totals()["usd_balance"] + amount, "resulting USD balance")
-            self.db.execute("UPDATE wallet SET usd_balance=usd_balance+?, tax_reserve=tax_reserve+? WHERE id=1",
-                            (amount, tax))
+            totals = self._totals()
+            usd = _integer(totals["usd_balance"] + amount, "resulting USD balance")
+            self._set_wallet(usd_balance=usd, tax_reserve=totals["tax_reserve"] + tax)
             op = self._create(request_id, payload, "allocation", invoice, amount, currency, "allocated",
                               "Incoming payment matched", details={"tax": tax, "spendable": amount - tax})
-            self.db.execute("INSERT INTO invoices VALUES (?, 'incoming', ?)", (invoice, op["id"]))
+            self._record_invoice(invoice, "incoming", op["id"])
             return op
 
     def propose_exchange(self, request_id, usd_amount):
@@ -310,25 +309,51 @@ class Ledger:
     def _settle(self, op):
         self._finish(op, "approved", "Confirmed by synthetic wallet")
         amount = op["amount"]
+        totals = self._totals()
         if op["kind"] == "bill":
-            self.db.execute("UPDATE wallet SET balance=balance-?, spent=spent+? WHERE id=1", (amount, amount))
-            invoice = op["details"]["invoice_id"] or op["id"]
-            self.db.execute("INSERT INTO invoices VALUES (?, 'outgoing', ?)", (invoice, op["id"]))
+            self._set_wallet(balance=totals["balance"] - amount, spent=totals["spent"] + amount)
+            self._record_invoice(op["details"]["invoice_id"] or op["id"], "outgoing", op["id"])
         elif op["kind"] == "savings":
-            previous = self.db.execute("SELECT balance FROM pots WHERE name=?", (op["payee"],)).fetchone()
-            new_balance = _integer((previous[0] if previous else 0) + amount, "resulting pot balance")
-            self.db.execute("UPDATE wallet SET balance=balance-? WHERE id=1", (amount,))
-            self.db.execute("INSERT OR REPLACE INTO pots VALUES (?, ?)", (op["payee"], new_balance))
+            new_balance = _integer(self._pot_balance(op["payee"]) + amount, "resulting pot balance")
+            self._set_wallet(balance=totals["balance"] - amount)
+            self._set_pot(op["payee"], new_balance)
         elif op["kind"] == "exchange":
-            self.db.execute("UPDATE wallet SET usd_balance=usd_balance-?, balance=balance+? WHERE id=1",
-                            (amount, op["details"]["cop_credit"]))
+            self._set_wallet(usd_balance=totals["usd_balance"] - amount,
+                             balance=totals["balance"] + op["details"]["cop_credit"])
         elif op["kind"] == "freeze":
-            self.db.execute("UPDATE wallet SET card_state='frozen' WHERE id=1")
+            self._set_wallet(card_state="frozen")
         else:
             raise ValueError("Unknown operation kind")
         totals = self._totals()
+        self._record_receipt(op, uuid.uuid4().hex, int(self.clock()), totals["balance"], totals["available_budget"])
+
+    def _set_wallet(self, **fields):
+        assignments = ", ".join(f"{field}=?" for field in fields)
+        self.db.execute(f"UPDATE wallet SET {assignments} WHERE id=1", tuple(fields.values()))
+
+    def _incoming_invoice(self, invoice):
+        return self.db.execute("SELECT 1 FROM invoices WHERE id=? AND direction='incoming'", (invoice,)).fetchone()
+
+    def _record_invoice(self, invoice, direction, operation_id):
+        self.db.execute("INSERT INTO invoices VALUES (?, ?, ?)", (invoice, direction, operation_id))
+
+    def _pot_balance(self, name):
+        row = self.db.execute("SELECT balance FROM pots WHERE name=?", (name,)).fetchone()
+        return row[0] if row else 0
+
+    def _set_pot(self, name, balance):
+        self.db.execute("INSERT OR REPLACE INTO pots VALUES (?, ?)", (name, balance))
+
+    def _record_receipt(self, op, receipt_id, created_at, balance, available_budget):
         self.db.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)",
-                        (uuid.uuid4().hex, op["id"], int(self.clock()), totals["balance"], totals["available_budget"]))
+                        (receipt_id, op["id"], created_at, balance, available_budget))
+
+    def _save_outcome(self, operation_id, outcome):
+        self.db.execute("INSERT INTO provider_results VALUES (?, ?)", (operation_id, outcome))
+
+    def _outcome(self, operation_id):
+        row = self.db.execute("SELECT outcome FROM provider_results WHERE operation_id=?", (operation_id,)).fetchone()
+        return row[0] if row else None
 
     def simulate_lost_response(self, operation_id, outcome="approved"):
         if outcome not in ("approved", "rejected"):
@@ -336,7 +361,7 @@ class Ledger:
         with self._transaction():
             op = self._read(operation_id)
             if op["status"] == "pending":
-                self.db.execute("INSERT INTO provider_results VALUES (?, ?)", (operation_id, outcome))
+                self._save_outcome(operation_id, outcome)
                 self._finish(op, "unknown", "Provider response unavailable; checking original reference")
             return self._read(operation_id)
 
@@ -344,10 +369,9 @@ class Ledger:
         with self._transaction():
             op = self._read(operation_id)
             if op["status"] == "unknown":
-                row = self.db.execute("SELECT outcome FROM provider_results WHERE operation_id=?",
-                                      (operation_id,)).fetchone()
-                if row and row["outcome"] == "approved":
+                outcome = self._outcome(operation_id)
+                if outcome == "approved":
                     self._settle(op)
-                elif row and row["outcome"] == "rejected":
+                elif outcome == "rejected":
                     self._finish(op, "rejected", "Original provider reference confirmed rejection")
             return self._read(operation_id)
