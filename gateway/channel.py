@@ -23,6 +23,9 @@ HELP = "Send “balance”, “status OPERATION_ID”, or an exact payment reque
 NO_SPEECH = ("No pude reconocer palabras en tu nota de voz. Intenta de nuevo o escribe tu solicitud. "
              "I couldn’t recognize any speech in your voice note. Try again or type your request.")
 LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CODE” from the designated number."
+PAIRING_PROMPT = "Pide un código de vinculación al titular y envía «vincula CÓDIGO». / " + LINK
+PROPOSAL_MARKER = "\0belocito-proposal."
+MODEL_LINK = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b|/approve/)")
 LIVE_BALANCE_ES = "\0belo.balance.es"
 LIVE_BALANCE_EN = "\0belo.balance.en"
 LIVE_BTC_ES = "\0belo.balance.btc.es"
@@ -133,13 +136,24 @@ class Channel:
                 return
             state.check()
             live_request = live_request_for(reply)
-            if reply.startswith("\0belocito."):
+            if reply.startswith(PROPOSAL_MARKER):
+                draft = json.loads(reply[len(PROPOSAL_MARKER):])
+                profile = state.binding.get("agent_profile")
+                if (not profile or state.binding.get("sender") != sender or event.get("type") != "text" or
+                        not hmac.compare_digest(draft["event"], agent_delivery_marker(profile, event))):
+                    return
+                request_id = "wa-" + hashlib.sha256(message_id.encode()).hexdigest()
+                operation = self.bank.propose(request_id, draft["payee"], draft["amount"], draft["currency"])
+                spanish = draft["language"] == "es"
+                reply = ("Billetera de prueba · " if spanish else "Demo wallet · ") + self.operation(operation, spanish)
+                state.check()
+            elif reply.startswith("\0belocito."):
                 profile = state.binding.get("agent_profile")
                 if (not self.agent or not profile or state.binding.get("sender") != sender or
                         not hmac.compare_digest(reply, agent_delivery_marker(profile, event))):
                     return
                 if agent_reply is None:
-                    agent_reply = self.reply(state, sender, message_id, event)
+                    agent_reply = self.reply(state, sender, message_id, event, retry=True)
                 if not isinstance(agent_reply, AgentReply):
                     return
                 state.check()
@@ -175,25 +189,25 @@ class Channel:
         except (OSError, ValueError, TimeoutError):
             return
 
-    def reply(self, state, sender, message_id, event):
+    def reply(self, state, sender, message_id, event, *, retry=False):
         kind = event.get("type")
         data = event.get(kind) if isinstance(kind, str) else None
         data = data if isinstance(data, dict) else {}
         content = data.get("body") if kind == "text" else None
         content = content.strip() if isinstance(content, str) else ""
         command = content.casefold()
-        pair = re.fullmatch(r"(link|vincula)\s+(\S+)", content, re.IGNORECASE)
-        if pair and not (pair[1].casefold() == "link" and pair[2].casefold() in ("balance", "holdings", "saldo")):
+        pair = re.fullmatch(r"(link|vincula)\s+([A-Za-z0-9_-]{32})", content, re.IGNORECASE)
+        if pair:
             spanish = pair[1].casefold() == "vincula"
             if state.redeem(sender, pair[2], self.ledger.clock()):
+                if self.agent is not None:
+                    return ("Tu número quedó vinculado a BELOCITO. Puedes escribirme o enviarme una nota de voz."
+                            if spanish else "Your number is linked to BELOCITO. Send me a message or a voice note.")
                 return ("Este número quedó vinculado a la billetera de demostración. " + HELP_ES
                         if spanish else "This number is now linked to the demo wallet. " + HELP)
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
         if state.binding.get("sender") != sender:
-            if (command.startswith(("saldo", "paga", "estado", "presupuesto", "conecta belo", "desconecta belo")) or
-                    (len(command) <= 4096 and bitcoin_query(command) == LIVE_BTC_ES)):
-                return "Pide un código de vinculación al titular y escribe «vincula CÓDIGO» desde el número autorizado."
-            return LINK
+            return PAIRING_PROMPT
         if command in ("disconnect", "desvincula"):
             state.revoke()
             if command == "desvincula":
@@ -219,16 +233,41 @@ class Channel:
         if command.startswith(("conecta belo", "desconecta belo")):
             if kind == "text" and command == "desconecta belo":
                 state.bind_connector(None)
+                if self.agent is not None:
+                    return "Conector de belo desvinculado. Puedes volver a conectarlo en la Mac para consultar tu cuenta."
                 return "Conector de belo desvinculado. «saldo» vuelve a consultar la billetera de prueba."
             connect = re.fullmatch(r"(?i:conecta belo) ([0-9a-f]{64})", content)
             if kind == "text" and connect:
                 state.bind_connector(connect[1])
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
-        spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
-        safe_text, private_reference = prepare_message(content)
+        safe_text, private_reference = prepare_message(content, allow_private_reference=self.agent is not None)
         if safe_text is None:
             return PROTECTED
+        if self.agent is not None:
+            profile = state.binding["agent_profile"]
+            profile_key = bytes.fromhex(profile)
+            turn = hmac.digest(profile_key, b"turn:" + message_id.encode(), "sha256").hex()
+            generation = state.binding.get("generation", 0)
+            session = hmac.digest(profile_key, f"belocito:conversation:v1:{generation}".encode("ascii"), "sha256").hex()
+            binding = state.binding.get("belo_connector") or ""
+            previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
+            with self.demo_reads.open(turn, safe_text, private_reference, bool(binding), previous,
+                                      written=kind == "text" and not retry) as scope:
+                context = {"session": session}
+                if retry:
+                    context["retry"] = True
+                answer = self.agent.respond(safe_text, binding, profile, turn, **context)
+            if scope.proposal:
+                return PROPOSAL_MARKER + json.dumps({**scope.proposal, "event": agent_delivery_marker(profile, event)})
+            if scope.payment_status:
+                return AgentReply("Para preparar una propuesta de prueba, escribe el beneficiario, la moneda y el importe exacto. "
+                                  "/ To prepare a demo proposal, write the payee, currency and exact amount.")
+            if answer and MODEL_LINK.search(answer):
+                answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
+            return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
+                                         "/ BELOCITO is unavailable. Please try again."))
+        spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
         confirmation = command.strip(QUERY_PUNCTUATION)
         if confirmation in ("sí", "si", "no", "yes") or OWNER_DECISION.search(command):
             english = confirmation == "yes" or re.search(r"\b(?:approve|reject|confirm)\b", command)
@@ -246,15 +285,6 @@ class Channel:
             amount = int(amount.replace("," if not spanish else ".", ""))
             operation = self.bank.propose(request_id, payee, amount, "COP")
             return self.operation(operation, spanish)
-        if self.agent is not None:
-            profile = state.binding["agent_profile"]
-            turn = hmac.new(bytes.fromhex(profile), b"turn:" + message_id.encode(), hashlib.sha256).hexdigest()
-            binding = state.binding.get("belo_connector") or ""
-            previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
-            with self.demo_reads.open(turn, safe_text, private_reference, bool(binding), previous):
-                answer = self.agent.respond(safe_text, binding, profile, turn)
-            return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
-                                         "/ BELOCITO is unavailable. Please try again."))
         if self.interpreter is not None:
             return self.semantic_reply(state, safe_text, private_reference, spanish)
         bitcoin = bitcoin_query(command)

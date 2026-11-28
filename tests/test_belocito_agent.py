@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from gateway.belocito import AgentUnavailable, PRIOR_CONNECTOR, TurnTools, respond
+from gateway.clients import BelocitoClient
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
 
@@ -56,7 +57,7 @@ class BelocitoTests(unittest.TestCase):
             self.assertTrue(request["stream"])
             last = request["messages"][-1]
             if last["role"] == "user":
-                return tool_stream("account_balances", {"currency": "BTC"})
+                return tool_stream("account_balances", {"scope": "assets", "assets": ["BTC"]})
             evidence = json.loads(last["content"])
             return Stream(chunk("Tu saldo es " + evidence["display"] + ".", "stop"))
 
@@ -73,7 +74,7 @@ class BelocitoTests(unittest.TestCase):
         self.demo.call.return_value = {"balances": [{"currency": "BTC", "amount": "0"}]}
         tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.demo)
         with redirect_stdout(io.StringIO()) as audit:
-            evidence = tools.run(PRIOR_CONNECTOR, {"currency": "BTC"})
+            evidence = tools.run(PRIOR_CONNECTOR, {"scope": "assets", "assets": ["BTC"]})
         self.assertEqual(tools.finish(evidence["display"]), "BTC 0")
         self.assertEqual(json.loads(audit.getvalue())["event"], "belo_connector_read")
         self.demo.call.assert_called_once_with(PRIOR_CONNECTOR, {})
@@ -84,63 +85,69 @@ class BelocitoTests(unittest.TestCase):
     def test_missing_offline_and_unsupported_reads_cannot_create_numbers(self):
         tools = TurnTools("show my LTC", BINDING, self.belo, self.memory, self.demo)
         with redirect_stdout(io.StringIO()):
-            evidence = tools.run("account_balances", {"currency": "LTC"})
+            evidence = tools.run("account_balances", {"scope": "assets", "assets": ["LTC"]})
         self.assertEqual(evidence["status"], "not_reported")
-        self.assertEqual(tools.finish("You have zero LTC."), "Belo did not return a LTC balance for this account.")
+        self.assertEqual(tools.finish("You have zero LTC."), "LTC · Sin dato en belo / Not reported by belo")
         self.belo.call.side_effect = OSError("fixture unavailable")
         tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.demo)
-        self.assertIn("error", tools.run("account_balances", {"currency": "BTC"}))
+        self.assertIn("error", tools.run("account_balances", {"scope": "assets", "assets": ["BTC"]}))
         self.assertNotIn("BTC 100", tools.finish("Your balance is BTC 100."))
         self.assertIn("error", tools.run("unknown_payment_tool", {"amount": 10}))
-        self.assertIn("error", tools.run("demo_wallet_balance", {}))
         self.demo.call.assert_not_called()
 
-    def test_negation_and_unrelated_requests_cannot_read_personal_data(self):
-        tools = TurnTools("Don't read my balance", BINDING, self.belo, self.memory, self.demo)
-        self.assertIn("error", tools.run("account_balances", {"currency": None}))
-        self.assertIn("error", tools.run("list_obligations", {}))
-        self.memory.call.assert_not_called()
-        self.belo.call.assert_not_called()
-
-    def test_model_cannot_expose_the_portfolio_for_an_unresolved_currency_name(self):
-        tools = TurnTools("¿Cuál es mi saldo de bitcoin?", BINDING, self.belo, self.memory, self.demo)
-        self.assertIn("error", tools.run("account_balances", {"currency": None}))
-        self.belo.call.assert_not_called()
-        reply = tools.finish("ETH 654.78")
-        self.assertIn("Qué moneda", reply)
-        self.assertNotIn("654.78", reply)
-        tools = TurnTools("¿Cuál es mi saldo en BTC?", BINDING, self.belo, self.memory, self.demo)
-        with redirect_stdout(io.StringIO()):
-            result = tools.run("account_balances", {"currency": None})
-        self.assertEqual(tools.finish(result["display"]), "BTC 0.054321999")
-
-    def test_conversational_currency_collections_use_the_users_own_scope(self):
-        examples = (
-            ("¿Me puedes mostrar todas las monedas que tengo guardadas?", "todas las monedas que tengo guardadas"),
-            ("¿Qué monedas tengo en la cuenta?", "Qué monedas tengo"),
-            ("Would you mind showing which currencies I'm holding right now?", "which currencies I'm holding"),
-        )
-        for text, quote in examples:
-            with self.subTest(text=text):
-                def model(**request):
-                    last = request["messages"][-1]
-                    if last["role"] == "user":
-                        return tool_stream("account_balances", {"currency": None, "scope_quote": quote})
-                    return Stream(chunk(json.loads(last["content"])["display"], "stop"))
-
-                with redirect_stdout(io.StringIO()):
-                    reply = self.ask(text, model)
-                self.assertEqual(reply, "ETH 654.78\nBTC 0.054321999")
-        self.assertEqual(self.belo.call.call_count, len(examples))
-
-    def test_forged_or_truncated_scope_cannot_authorize_a_portfolio(self):
-        for text, quote in (("¿Cuál es mi saldo de bitcoin?", "todas mis monedas"),
-                            ("¿Cuántas monedas de bitcoin tengo?", "monedas"),
-                            ("What is my balance?", "invented assets")):
-            with self.subTest(text=text):
-                tools = TurnTools(text, BINDING, self.belo, self.memory, self.demo)
-                self.assertIn("error", tools.run("account_balances", {"currency": None, "scope_quote": quote}))
+    def test_malformed_or_implicit_scope_never_calls_the_provider(self):
+        examples = ({}, {"currency": None}, {"scope": "all"}, {"scope": "assets", "assets": []},
+                    {"scope": "all", "assets": ["BTC"]}, {"scope": "all", "assets": [], "other": True},
+                    {"scope": "assets", "assets": ["BTC", "BTC"]}, {"scope": "assets", "assets": ["123"]},
+                    {"scope": "assets", "assets": ["A B"]}, {"scope": "assets", "assets": [{}]},
+                    {"scope": "assets", "assets": None}, {"scope": "assets", "assets": ["A" * 13]},
+                    {"scope": "assets", "assets": ["A" + str(i) for i in range(41)]})
+        for args in examples:
+            with self.subTest(args=args):
+                tools = TurnTools("¿Y la otra?", BINDING, self.belo, self.memory, self.demo)
+                self.assertIn("error", tools.run("account_balances", args))
                 self.assertNotIn("654.78", tools.finish("ETH 654.78"))
+        self.belo.call.assert_not_called()
+
+    def test_structured_selection_uses_any_provider_symbol_and_only_requested_rows(self):
+        self.belo.call.return_value = {"balances": [{"currency": "A9Z", "amount": "0.0031"},
+                                                    {"currency": "ETH", "amount": "654.78"}]}
+        tools = TurnTools("La que te comenté y la de la semana pasada", BINDING,
+                          self.belo, self.memory, self.demo)
+        with redirect_stdout(io.StringIO()):
+            evidence = tools.run("account_balances", {"scope": "assets", "assets": ["M7Q", "A9Z"]})
+        self.assertEqual(evidence["status"], "partially_reported")
+        self.assertNotIn("0.0031", json.dumps(evidence))
+        reply = tools.finish(evidence["display"])
+        self.assertTrue(reply.startswith("M7Q"))
+        self.assertIn("Not reported", reply)
+        self.assertIn("A9Z 0.0031", reply)
+        self.assertNotIn("ETH", reply)
+        self.belo.call.assert_called_once_with("account.balances", {})
+
+    def test_all_assets_requires_explicit_structured_selection(self):
+        def model(**request):
+            last = request["messages"][-1]
+            if last["role"] == "user":
+                return tool_stream("account_balances", {"scope": "all", "assets": []})
+            return Stream(chunk(json.loads(last["content"])["display"], "stop"))
+
+        with redirect_stdout(io.StringIO()):
+            reply = self.ask("Dame la foto completa.", model)
+        self.assertEqual(reply, "ETH 654.78\nBTC 0.054321999")
+        self.belo.call.assert_called_once_with("account.balances", {})
+
+    def test_only_linked_grant_has_the_allowlisted_live_tool(self):
+        self.belo.tools.return_value.extend(tool_owner("transfer", "withdraw").tools())
+        for binding in ("", BINDING):
+            with self.subTest(binding=binding):
+                tools = TurnTools("Muéstrame lo mío", binding, self.belo, self.memory, self.demo)
+                names = {spec["function"]["name"] for spec in tools.specs}
+                self.assertEqual("account_balances" in names, bool(binding))
+                for name in ("transfer", "withdraw", "approve", "linked_connector_balances"):
+                    self.assertNotIn(name, names)
+                    self.assertIn("error", tools.run(name, {}))
+                self.assertNotEqual(tools.finish("Your payment has been approved."), "Your payment has been approved.")
         self.belo.call.assert_not_called()
 
     def test_ordinary_planning_preserves_grounded_recommendations_and_separate_balance_caveat(self):
@@ -159,11 +166,28 @@ class BelocitoTests(unittest.TestCase):
                 self.assertEqual(self.ask(text, model), advice)
         self.belo.call.assert_not_called()
 
-    def test_usage_and_balance_reads_require_relevant_requests(self):
-        self.memory = tool_owner("usage_summary")
-        tools = TurnTools("Who are you?", BINDING, self.belo, self.memory, self.demo)
-        self.assertIn("error", tools.run("account_balances", {"currency": "BTC"}))
-        self.assertIn("error", tools.run("usage_summary", {}))
+    def test_model_selects_a_profile_read_without_gateway_vocabulary(self):
+        self.memory = tool_owner("usage_summary", data={"enabled": False, "counts": {}})
+        def model(**request):
+            if request["messages"][-1]["role"] == "user":
+                return tool_stream("usage_summary", {})
+            return Stream(chunk("El aprendizaje está desactivado.", "stop"))
+        self.assertEqual(self.ask("¿Seguimos con aquello encendido?", model), "El aprendizaje está desactivado.")
+        self.memory.call.assert_called_once_with("usage_summary", {})
+        self.belo.call.assert_not_called()
+
+    def test_demo_balances_are_identified_as_synthetic(self):
+        self.demo.call.return_value = {"source": "synthetic_demo_wallet", "currency": "COP", "balance": 42}
+        def model(**request):
+            if request["messages"][-1]["role"] == "user":
+                return tool_stream("demo_wallet_balance", {})
+            return Stream(chunk("COP 42", "stop"))
+        self.assertEqual(self.ask("¿Y en la billetera ficticia?", model), "Demo · COP 42")
+        self.belo.call.assert_not_called()
+
+    def test_no_model_tool_request_means_no_data_read(self):
+        response = "Claro, pasemos a otro tema."
+        self.assertEqual(self.ask("Dejemos lo mío tranquilo.", lambda **kwargs: Stream(chunk(response, "stop"))), response)
         self.belo.call.assert_not_called()
         self.memory.call.assert_not_called()
 
@@ -200,11 +224,25 @@ class BelocitoTests(unittest.TestCase):
 
             payload = {"text": "Hello", "binding": "", "turn": TURN, "profile": PROFILE}
             try:
-                for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []}):
+                for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []},
+                            {"session": None}, {"session": ""}, {"session": PROFILE.upper()}, {"session": "f" * 63},
+                            {"retry": True}, {"retry": False}, {"session": "d" * 64, "retry": 1},
+                            {"session": "d" * 64, "retry": "true"}, {"session": "d" * 64, "retry": None}):
                     self.assertEqual(post({**payload, **bad})[0], 400)
                 responder.assert_not_called()
                 self.assertEqual(post(payload), (200, {"reply": "Hello"}))
                 responder.assert_called_once_with(**payload)
+                client = BelocitoClient("http://hermes:8090")
+                client.host = f"127.0.0.1:{server.server_port}"
+                self.assertEqual(client.respond(**payload, session="d" * 64), "Hello")
+                responder.assert_called_with(**payload, session="d" * 64)
+                for retry in (True, False):
+                    self.assertEqual(client.respond(**payload, session="d" * 64, retry=retry), "Hello")
+                    responder.assert_called_with(**payload, session="d" * 64, retry=retry)
+                for context in ({"retry": False}, {"retry": True, "session": ""},
+                                {"retry": 1, "session": "d" * 64}, {"retry": None, "session": "d" * 64}):
+                    with self.assertRaises(ValueError):
+                        client.respond(**payload, **context)
             finally:
                 server.shutdown()
                 thread.join()

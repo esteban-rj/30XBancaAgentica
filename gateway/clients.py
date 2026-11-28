@@ -60,15 +60,23 @@ class HermesIntentClient:
 
 
 class BelocitoClient:
+    _omitted = object()
+
     def __init__(self, url, audit=None):
         if url != "http://hermes:8090":
             raise ValueError("Use the private Compose Hermes endpoint.")
         self.host = urlsplit(url).netloc
         self.audit = audit
 
-    def respond(self, text, binding, profile, turn):
+    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted):
         result = None
         payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        if session is not None:
+            payload["session"] = session
+        if retry is not self._omitted:
+            if type(retry) is not bool or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{64}", session):
+                raise ValueError("A retry flag requires a boolean and a valid session.")
+            payload["retry"] = retry
         try:
             with closing(http.client.HTTPConnection(self.host, timeout=36)) as conn:
                 conn.request("POST", "/respond", json.dumps(payload).encode(), {"Content-Type": "application/json"})

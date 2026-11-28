@@ -9,7 +9,7 @@ import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from local_webhook import ROOT, verify_endpoint
 
@@ -56,6 +56,12 @@ def hermes_provider_contract():
     tool = {"id": "call_smoke", "type": "function",
             "function": {"name": "save_obligation", "arguments": json.dumps(fields)}}
     answer = "I saved your monthly rent obligation."
+    first_message = "I am comparing plans Cedar and Maple."
+    first_answer = "We can compare those two plans."
+    followup_message = "What was the second one called?"
+    asset_request = "Wie stehe ich bei Ether und Solana?"
+    asset_tool = {"id": "selected_assets", "type": "function", "function": {"name": "belo_get_balances",
+                  "arguments": json.dumps({"scope": "assets", "assets": ["ETH", "SOL"]})}}
     intent_message = "Mi saldo de bitcoin"
     intent = {"action": "asset_balance", "currency": "BTC", "reference": None, "language": "es"}
 
@@ -67,7 +73,9 @@ def hermes_provider_contract():
 
     responses = iter([stream({"tool_calls": [{**tool, "index": 0}]}, "tool_calls"),
                       stream({"content": answer}, "stop"), stream({"content": json.dumps(intent)}, "stop"),
-                      httpx.Response(401, json={"error": {"message": "Synthetic credential rejected"}})])
+                      httpx.Response(401, json={"error": {"message": "Synthetic credential rejected"}}),
+                      stream({"content": first_answer}, "stop"), stream({"content": "Maple."}, "stop"),
+                      stream({"tool_calls": [{**asset_tool, "index": 0}]}, "tool_calls")])
     requests = []
 
     def transport(_transport, request):
@@ -77,6 +85,9 @@ def hermes_provider_contract():
                 or body.get("stream") is not True or body.get("store") is not False):
             raise ValueError("Unexpected model, credential, or transport settings for Hermes.")
         requests.append(body)
+        if any(m.get("content") == asset_request for m in body["messages"]) and body["messages"][-1]["role"] == "tool":
+            evidence = json.loads(body["messages"][-1]["content"])
+            return stream({"content": evidence["display"]}, "stop")
         return next(responses)
 
     with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
@@ -109,9 +120,30 @@ def hermes_provider_contract():
             pass
         else:
             raise ValueError("Hermes must report unavailability after a provider denial.")
-    if len(requests) != 4:
+        if (respond(first_message, "", profile, "3" * 64, session="a" * 64) != first_answer
+                or respond(followup_message, "", profile, "4" * 64, session="a" * 64) != "Maple."):
+            raise ValueError("Hermes did not complete a two-turn conversation.")
+        history = [
+            {"role": "user", "content": first_message},
+            {"role": "assistant", "content": first_answer},
+            {"role": "user", "content": followup_message},
+        ]
+        if [m for m in requests[-1]["messages"] if m["role"] != "system"] != history:
+            raise ValueError("The model did not receive the previous exchange with the current request.")
+        account = Mock()
+        account.tools.return_value = [{"name": "belo_get_balances", "description": "Read balances",
+                                       "inputSchema": {"type": "object", "properties": {}}}]
+        account.call.return_value = {"balances": [{"currency": "ETH", "amount": "1.23457"},
+                                                 {"currency": "BTC", "amount": "3.98765"},
+                                                 {"currency": "SOL", "amount": "8.12345"}]}
+        reply = respond(asset_request, "b" * 64, profile, "5" * 64, belo=account)
+        account.call.assert_called_once_with("belo_get_balances", {})
+        if ("ETH 1.23457" not in reply or "SOL 8.12345" not in reply or "BTC" in reply
+                or any(row["amount"] in json.dumps(requests[-2:]) for row in account.call.return_value["balances"])):
+            raise ValueError("Hermes must render only the selected assets locally and keep provider amounts out of Terra.")
+    if len(requests) != 8:
         raise ValueError("Unexpected number of model requests from the agent and intent classifier.")
-    for body in requests[2:]:
+    for body in requests[2:4]:
         schema = body["response_format"]["json_schema"]
         if (body.get("tools") or body.get("max_completion_tokens") != 180
                 or body["messages"][-1] != {"role": "user", "content": intent_message}
