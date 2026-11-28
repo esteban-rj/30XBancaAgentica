@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sqlite3
 import subprocess
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .channel import Channel, Ledger, Webhook
 from .clients import BankAPI, BedrockIntent, Hermes, WhatsApp
+from .connector import POLL, RESULT, connector_bearer
 from .sol import SolSpeaker, SolTranscriber
 
 
@@ -24,10 +26,10 @@ def handler_for(webhook):
         def log_message(self, format, *args):
             pass
 
-        def respond(self, code, message):
+        def respond(self, code, message, content_type="text/plain; charset=utf-8"):
             body = message.encode()
             self.send_response(code)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -43,17 +45,37 @@ def handler_for(webhook):
                 self.respond(404, "Not found")
 
         def do_POST(self):
-            if urlsplit(self.path).path != "/whatsapp/webhook":
+            connector_request = self.path in (POLL, RESULT)
+            if not connector_request and urlsplit(self.path).path != "/whatsapp/webhook":
                 return self.respond(404, "Not found")
+            limit = MAX_BODY
+            if connector_request:
+                authorization = self.headers.get_all("Authorization", [])
+                bearer = connector_bearer(authorization[0]) if len(authorization) == 1 else None
+                if not bearer:
+                    return self.respond(401, "Unauthorized")
+                if self.headers.get_content_type() != "application/json":
+                    return self.respond(415, "Send an application/json request")
+                limit = 16384
             try:
-                length = int(self.headers.get("Content-Length", ""))
+                values = self.headers.get_all("Content-Length", [])
+                if len(values) != 1 or self.headers.get("Transfer-Encoding"):
+                    raise ValueError()
+                length = int(values[0])
             except ValueError:
                 return self.respond(411, "Content length required")
-            if not 0 < length <= MAX_BODY:
+            if not 0 < length <= limit:
                 return self.respond(413, "Invalid body size")
             body = self.rfile.read(length)
             if len(body) != length:
                 return self.respond(400, "Incomplete body")
+            if connector_request:
+                try:
+                    data = json.loads(body)
+                except (ValueError, UnicodeError, RecursionError):
+                    return self.respond(400, "Invalid JSON")
+                code, result = webhook.channel.connector.exchange(self.path, bearer, data)
+                return self.respond(code, json.dumps(result), "application/json")
             try:
                 code, message = webhook.receive(body, self.headers.get("X-Hub-Signature-256"))
             except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, KeyError, TypeError):

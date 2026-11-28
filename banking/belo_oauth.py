@@ -97,7 +97,7 @@ def read_callback(query, state):
     return None
 
 
-def run_local(client_id, port):
+def authorize_local(client_id, port, open_browser=None):
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     host = f"127.0.0.1:{port}"
     redirect_uri = f"http://{host}/callback"
@@ -131,8 +131,10 @@ def run_local(client_id, port):
 
     with HTTPServer(("127.0.0.1", port), Callback) as server:
         server.timeout = 1
-        print("Open the following read-only consent link in your browser:", file=sys.stderr)
-        print(make_authorization(client_id, redirect_uri, state, verifier), file=sys.stderr, flush=True)
+        url = make_authorization(client_id, redirect_uri, state, verifier)
+        if open_browser is None or not open_browser(url):
+            print("Open this read-only consent link in a browser on this computer:", file=sys.stderr)
+            print(url, file=sys.stderr, flush=True)
         deadline = time.monotonic() + 300
         while not code and not error and time.monotonic() < deadline:
             server.handle_request()
@@ -140,7 +142,11 @@ def run_local(client_id, port):
         raise error
     if not code:
         raise DiscoveryError("Authorization expired.")
-    return discover(exchange_code(client_id, redirect_uri, code, verifier)["access_token"])
+    return exchange_code(client_id, redirect_uri, code, verifier)
+
+
+def run_local(client_id, port):
+    return discover(authorize_local(client_id, port)["access_token"])
 
 
 def main():

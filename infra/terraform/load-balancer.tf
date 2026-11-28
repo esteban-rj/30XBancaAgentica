@@ -140,7 +140,7 @@ resource "aws_lb_listener_rule" "gateway" {
 
   condition {
     path_pattern {
-      values = ["/whatsapp/webhook"]
+      values = ["/whatsapp/webhook", "/whatsapp/connector/poll", "/whatsapp/connector/result"]
     }
   }
 }
