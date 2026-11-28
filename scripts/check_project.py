@@ -13,15 +13,15 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SECTIONS = ("Architecture diagram", "Use case flows", "Integration tests", "Fixes")
 STATUS_LABELS = ("🟢 DONE", "🟠 PENDING")
 SKILLS = ("review-payment-flow", "update-readme-for-pr")
-LOCKFILES = {".terraform.lock.hcl", "package-lock.json", "pnpm-lock.yaml", "uv.lock", "yarn.lock"}
+LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "uv.lock", "yarn.lock"}
 GENERATED_DIRECTORIES = {
-    "__pycache__", ".pytest_cache", ".terraform", ".venv", "allure-results", "htmlcov",
+    "__pycache__", ".pytest_cache", ".venv", "allure-results", "htmlcov",
     "node_modules", "playwright-report", "screenshots", "test-artifacts", "test-output",
     "test-reports", "test-results", "test_results", "transcripts",
 }
 GENERATED_FILES = re.compile(
     r"(?:^\.coverage(?:\.|$)|^\.DS_Store$|^lcov\.info$"
-    r"|\.tfstate(?:\.|$)|\.sqlite3?(?:-|$)|\.(?:pyc|pyo|tfplan|log)$"
+    r"|\.sqlite3?(?:-|$)|\.(?:pyc|pyo|log)$"
     r"|^(?:coverage|junit|pytest-report|test[-_](?:results?|reports?|output)"
     r"|screenshots?|transcripts?)(?:[-_.].*)?\.(?:html|jsonl?|md|out|png|txt|xml)$)",
     re.IGNORECASE,
@@ -36,7 +36,6 @@ COMMENT_RULES = {
     ".css": (QUOTED + r"""|(?i:\burl)\([^\s"')]*[ \t]*\)""", r"/\*.*?\*/"),
     ".js": (QUOTED + r"|\x60(?:\\.|[^\x60\\])*\x60", r"^[ \t]*(?://[^\n]*|/\*.*?\*/)"),
     ".sh": (HEREDOC + "|" + QUOTED, r"^[ \t]*#[^\n]*"),
-    ".tf": (HEREDOC + "|" + QUOTED, r"#[^\n]*|//[^\n]*|/\*.*?\*/"),
     ".yaml": (YAML_SCALAR + "|" + QUOTED, r"(?:^|[ \t]+)#[^\n]*"),
     ".yml": (YAML_SCALAR + "|" + QUOTED, r"(?:^|[ \t]+)#[^\n]*"),
 }

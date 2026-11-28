@@ -19,7 +19,7 @@ class BelocitoGatewayTests(unittest.TestCase):
         self.path = Path(folder.name) / "wallet.db"
         self.ledger = Ledger(self.path)
         self.agent, self.wa, self.bank = Mock(), Mock(), Mock()
-        self.channel = Channel(self.ledger, self.bank, self.wa, None, "http://localhost", agent=self.agent)
+        self.channel = Channel(self.ledger, self.bank, self.wa, "http://localhost", agent=self.agent)
         self.sender = "573000000111"
         self.send("vincula " + self.ledger.invite(self.sender), "link")
 

@@ -7,7 +7,7 @@
 | Status | Scope |
 | --- | --- |
 | 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac pairs the WhatsApp phone, interprets text and voice with Hermes, and delivers live belo balances. |
-| 🟠 PENDING | Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
+| 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
 
 ## Run the demo
 
@@ -62,16 +62,6 @@ flowchart TB
 | --- | --- |
 | SQLite | One host and one writer at a time per database suit the demo's wallet and paired phone. The existing Python adapters open the files directly. [SQLite deployment guidance](https://www.sqlite.org/whentouse.html) |
 | PostgreSQL | Revisit if several workers or hosts need concurrent writes to the same ledger. PostgreSQL provides a shared server with transaction isolation and row-level locking. [PostgreSQL concurrency control](https://www.postgresql.org/docs/current/mvcc-intro.html) |
-
-### Legacy AWS development environment
-
-The Mac uses its own SQLite ledger and phone binding. The test WhatsApp Business Account (WABA) directs this app's messages to the Mac with a per-account callback override. The app-level default and any other subscriptions require separate review. [Callback settings and rollback](docs/whatsapp.md#switch-the-meta-callback)
-
-🟢 DONE · Inventory the previous AWS deployment in Ohio and identify its retained DynamoDB tables and Terraform state.
-
-🟠 PENDING · Verify the app-level callback on the Mac and retire the AWS runtime while preserving the tables and state.
-
-The legacy configuration and workflows are available at revision `e93c179` for operators maintaining the previous deployment. [AWS infrastructure and IAM template](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/infra) · [GitHub Actions workflows](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/.github/workflows)
 
 ## Use case flows
 

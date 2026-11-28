@@ -9,6 +9,7 @@ from contextlib import closing
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from banking.owner import ComposeAccess
 from banking.server import create_server
 from gateway.__main__ import handler_for
 from gateway.channel import Channel, Ledger as Bindings, Webhook
@@ -21,6 +22,23 @@ class Messages:
 
     def send(self, sender, text):
         self.sent.append((sender, text))
+
+
+class ComposeAccessTests(unittest.TestCase):
+    def test_short_lived_restart_safe_sessions_independent_csrf(self):
+        owner = "local-owner-" * 4
+        service = "local-service-" * 4
+        clock = [100]
+        first = ComposeAccess(owner, service, lambda: clock[0])
+        second = ComposeAccess(owner, service, lambda: clock[0])
+        session = first.login(owner)
+        cookie = first.cookie_name + "=" + session
+        self.assertEqual(second.session_from(cookie), session)
+        self.assertEqual(second.csrf_for(session), first.csrf_for(session))
+        self.assertNotEqual(first.csrf_for(first.login(owner)), first.csrf_for(session))
+        self.assertEqual(ComposeAccess("other-owner-" * 4, service).session_from(cookie), "")
+        clock[0] += first.session_seconds
+        self.assertEqual(second.session_from(cookie), "")
 
 
 class BankingHTTP(unittest.TestCase):
@@ -111,7 +129,7 @@ class BankingHTTP(unittest.TestCase):
         bank = BankAPI(self.url, "internal-test-token")
         messages = Messages()
         bindings = Bindings(str(self.root / "channel.db"))
-        channel = Channel(bindings, bank, messages, None, self.url)
+        channel = Channel(bindings, bank, messages, self.url)
         meta = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(Webhook("fixture-secret", "verify", "123", channel)))
         self.serve(meta)
         owner = self.login()

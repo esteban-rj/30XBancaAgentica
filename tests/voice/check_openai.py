@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 FIXTURE = Path(__file__).resolve().with_name("saldo.ogg")
 KEY = "synthetic-transcription-test"
-UNRELATED = ("OPENAI_API_KEY", "VOICE_TOOLS_OPENAI_KEY", "BANK_SERVICE_TOKEN", "AWS_SECRET_ACCESS_KEY")
+UNRELATED = ("OPENAI_API_KEY", "VOICE_TOOLS_OPENAI_KEY", "BANK_SERVICE_TOKEN", "BELO_ACCESS_TOKEN")
 
 
 def require(ok, message):
@@ -93,7 +93,7 @@ def smoke():
         root = Path(directory)
         (root / "production_worker.py").symlink_to(Path(hermes.worker).resolve())
         bindings = Ledger(str(root / "bindings.sqlite"))
-        channel = Channel(bindings, bank, whatsapp, None, "https://wallet.invalid", transcriber=hermes)
+        channel = Channel(bindings, bank, whatsapp, "https://wallet.invalid", transcriber=hermes)
 
         def voice(message):
             channel.handle({"from": sender, "id": message, "type": "audio",

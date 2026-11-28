@@ -76,7 +76,7 @@ class MacConnectorTests(unittest.TestCase):
             reply.status = 409
             self.assertEqual(connector.gateway_call(KEY, "result", {**JOB, "balances": ROWS}), {"accepted": False})
 
-    def test_connector_only_accepts_explicit_remote_target_or_internal_compose_gateway(self):
+    def test_connector_uses_the_internal_compose_or_loopback_gateway(self):
         reply = MagicMock()
         reply.status = 200
         reply.getheader.return_value = "application/json"
@@ -87,11 +87,11 @@ class MacConnectorTests(unittest.TestCase):
             connector.gateway_call(KEY, "poll", {}, mode="compose")
             local.assert_called_once_with("gateway:8081", timeout=5)
             remote.assert_not_called()
-            connector.gateway_call(KEY, "poll", {}, mode="aws")
-            remote.assert_called_once_with("9jc04w8fwh.execute-api.us-east-2.amazonaws.com", timeout=5)
+            connector.gateway_call(KEY, "poll", {}, mode="local")
+            local.assert_called_with("127.0.0.1:8081", timeout=5)
             with self.assertRaises(KeyError):
                 connector.gateway_call(KEY, "poll", {}, mode="https://example.invalid")
-            self.assertEqual((local.call_count, remote.call_count), (1, 1))
+            self.assertEqual((local.call_count, remote.call_count), (2, 0))
 
     def test_compose_callback_keeps_loopback_authorization_and_uses_internal_gateway(self):
         grant = {"access_token": TOKEN, "expires_in": 60}

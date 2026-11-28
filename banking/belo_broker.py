@@ -32,7 +32,7 @@ def transaction_id(value):
 def timestamp(value):
     if not isinstance(value, str) or len(value) > 64:
         raise ValueError("Invalid provider expiry.")
-    result = datetime.fromisoformat(value)
+    result = datetime.fromisoformat(value.removesuffix("Z") + "+00:00" if value.endswith("Z") else value)
     if result.tzinfo is None:
         raise ValueError("Invalid provider expiry.")
     return result.astimezone(timezone.utc)

@@ -37,7 +37,7 @@ def verify(host, verify_token, signed_probe=None):
 
 def verify_endpoint(response, verify_token, signed_probe=None):
     path = "/whatsapp/webhook"
-    for private in ("/", "/health", "/api/state", "/whatsapp/connector/poll", "/callback", "/belo/callback"):
+    for private in ("/", "/health", "/api/state", "/whatsapp/connector/poll", "/callback"):
         if response("GET", private)[0] != 404:
             raise ValueError("Public ingress did not isolate the webhook path.")
     challenge = secrets.token_hex(16)

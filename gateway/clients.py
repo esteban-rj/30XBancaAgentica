@@ -212,51 +212,20 @@ class WhatsApp:
         return self.transport(info["url"], self.token, binary=True, limit=16 * 1024 * 1024)
 
 
-class BedrockIntent:
-    def __init__(self, client, model):
-        self.client = client
-        self.model = model
-
-    def classify(self, content):
-        try:
-            response = self.client.converse(
-                modelId=self.model,
-                system=[{"text": "Classify this wallet query as balance, payment or help. Reply with one label."}],
-                messages=[{"role": "user", "content": [{"text": content}]}],
-                inferenceConfig={"maxTokens": 16},
-            )
-            if response.get("stopReason") != "end_turn":
-                return "help"
-            blocks = response["output"]["message"]["content"]
-            label = blocks[0].get("text", "").strip().lower() if len(blocks) == 1 else "help"
-        except Exception:
-            return "help"
-        return label if label in ("balance", "payment") else "help"
-
-
 class Hermes:
-    def __init__(self, python, source_root, bedrock_model=None, *, stt_provider="hermes"):
+    def __init__(self, python, source_root, *, stt_provider="hermes"):
         if stt_provider not in ("hermes", "openai"):
             raise ValueError("Unsupported Hermes transcription provider.")
         if stt_provider == "openai" and not os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip():
             raise ValueError("OpenAI transcription requires OPENAI_TRANSCRIPTION_API_KEY.")
         self.python = python
         self.root = str(Path(source_root).resolve(strict=True))
-        self.model = bedrock_model
         self.stt_provider = stt_provider
         self.worker = str(Path(__file__).with_name("hermes_worker.py").resolve())
 
     def invoke(self, action, value):
         allowed = {"HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "HERMES_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"}
-        if action == "classify":
-            allowed.update({
-                "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
-                "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
-                "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-                "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
-                "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME",
-            })
-        elif action == "transcribe_openai":
+        if action == "transcribe_openai":
             allowed.add("OPENAI_TRANSCRIPTION_API_KEY")
         else:
             allowed.update({"HERMES_LOCAL_STT_LANGUAGE", "VOICE_TOOLS_OPENAI_KEY", "GROQ_API_KEY", "HF_HOME",
@@ -277,8 +246,3 @@ class Hermes:
                 except (OSError, subprocess.SubprocessError, ValueError):
                     return None
             return self.invoke("transcribe", {"file": recording.name})
-
-    def classify(self, content):
-        if self.model:
-            return self.invoke("classify", {"text": content, "model": self.model})
-        return "help"

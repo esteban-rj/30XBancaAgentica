@@ -11,15 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import belo_hosted
 from .belo_approvals import QUOTE_ID, BeloApprovals
-from .dynamo import DynamoLedger, DynamoTable, WalletUnavailable
 from .ledger import Ledger
-from .owner import HostedAccess, RequestError, cookie_value, equal_token, public_host
+from .owner import ComposeAccess, RequestError, cookie_value, equal_token
 
 
 class DemoAccess:
-    hosted = False
     cookie_name = "demo_session"
     session_seconds = 28800
 
@@ -56,15 +53,9 @@ STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/belo-callback.js": ("belo-callback.js", "text/javascript; charset=utf-8"),
     "/belo-approval.js": ("belo-approval.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
-
-
-class ComposeAccess(HostedAccess):
-    hosted = False
-    cookie_name = "bank_local_owner"
 
 
 def service_route(method, path):
@@ -98,9 +89,8 @@ class BankingHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
         if cookie:
             access = self.server.access
-            secure = "; Secure" if access.hosted else ""
             self.send_header("Set-Cookie", f"{access.cookie_name}={cookie}; Path=/; HttpOnly; SameSite=Strict"
-                             f"; Max-Age={access.session_seconds}{secure}")
+                             f"; Max-Age={access.session_seconds}")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -128,7 +118,7 @@ class BankingHandler(BaseHTTPRequestHandler):
                 return
         session = access.session_from(self.headers.get("Cookie", ""))
         if not session:
-            if isinstance(access, HostedAccess):
+            if isinstance(access, ComposeAccess):
                 raise RequestError(401, "Sign in with the account owner's key.")
             raise RequestError(401, "Open the owner's sign-in link from the demo server.")
         if write and not equal_token(self.headers.get("X-CSRF-Token", ""), access.csrf_for(session)):
@@ -140,27 +130,11 @@ class BankingHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         access = self.server.access
         ledger = self.server.ledger
-        if access.hosted and self.command == "GET" and path == "/health":
-            return self.reply(200, {"status": "ok", "mode": "simulator"})
-        marked_public = False
-        if access.hosted and self.server.trust_api_gateway:
-            markers = self.headers.get_all("X-Bank-Public-Host", [])
-            if markers:
-                if markers != [self.server.public_host]:
-                    raise RequestError(403, "Invalid public gateway origin.")
-                marked_public = True
-        if not marked_public and host not in self.server.allowed_hosts:
+        if host not in self.server.allowed_hosts:
             raise RequestError(403, "Invalid demo host.")
         if isinstance(access, ComposeAccess) and host == self.server.service_host:
             if not (service_route(self.command, path) and
                     equal_token(self.headers.get("Authorization", ""), "Bearer " + access.service_token)):
-                raise RequestError(403, "Internal access requires a service credential.")
-        if access.hosted and not marked_public:
-            if host == self.server.public_host:
-                if self.server.trust_api_gateway or self.headers.get_all("X-Forwarded-Proto", []) != ["https"]:
-                    raise RequestError(403, "A secure connection is required.")
-            elif not (equal_token(self.headers.get("Authorization", ""), "Bearer " + access.service_token)
-                      and service_route(self.command, path)):
                 raise RequestError(403, "Internal access requires a service credential.")
         approvals = self.server.belo_approvals
         if approvals is not None and host != self.server.service_host:
@@ -177,18 +151,13 @@ class BankingHandler(BaseHTTPRequestHandler):
             if path == "/health":
                 return self.reply(200, {"status": "ok", "mode": "simulator"})
             asset = ASSETS.get(path)
-            if path == "/belo/callback" and self.server.belo is not None:
-                asset = ("belo-callback.html", "text/html; charset=utf-8")
             if re.fullmatch(r"/approve/[a-zA-Z0-9_-]+", path):
                 asset = ASSETS["/"]
             if asset:
                 return self.reply(200, (STATIC / asset[0]).read_bytes(), asset[1])
             if path == "/api/session":
                 session = self.authorize(owner_only=True)
-                return self.reply(200, {"csrf": access.csrf_for(session), "belo": self.server.belo is not None})
-            if path == "/api/belo/capabilities" and self.server.belo is not None:
-                self.authorize(owner_only=True)
-                return self.reply(200, self.server.belo.capabilities())
+                return self.reply(200, {"csrf": access.csrf_for(session)})
             self.authorize()
             if path == "/api/state":
                 return self.reply(200, ledger.state())
@@ -197,18 +166,9 @@ class BankingHandler(BaseHTTPRequestHandler):
             raise RequestError(404, "Unknown route.")
         if path == "/api/login":
             session = access.login(self.body().get("key"))
-            return self.reply(200, {"csrf": access.csrf_for(session), "belo": self.server.belo is not None}, cookie=session)
-        session = self.authorize(write=True, owner_only=path != "/api/proposals")
+            return self.reply(200, {"csrf": access.csrf_for(session)}, cookie=session)
+        self.authorize(write=True, owner_only=path != "/api/proposals")
         data = self.body()
-        if self.server.belo is not None:
-            if path == "/api/belo/balance-check":
-                return self.reply(200, self.server.belo.check_balance(data.get("tool")))
-            if path == "/api/belo/connect":
-                return self.reply(200, self.server.belo.begin(session))
-            if path == "/api/belo/complete":
-                return self.reply(200, self.server.belo.complete(session, data.get("state"), data.get("code")))
-            if path == "/api/belo/capabilities":
-                return self.reply(200, self.server.belo.capabilities())
         if path == "/api/proposals":
             result = ledger.propose(data.get("request_id"), data.get("payee"), data.get("amount"),
                                     data.get("currency"), invoice_id=data.get("invoice_id"))
@@ -234,8 +194,8 @@ class BankingHandler(BaseHTTPRequestHandler):
         try:
             self.route()
         except RequestError as exc:
-            self.reply(exc.status, {"error": str(exc), "owner_login": isinstance(self.server.access, HostedAccess) and exc.status == 401})
-        except (WalletUnavailable, sqlite3.Error):
+            self.reply(exc.status, {"error": str(exc), "owner_login": isinstance(self.server.access, ComposeAccess) and exc.status == 401})
+        except sqlite3.Error:
             self.reply(503, {"error": "Wallet temporarily unavailable. Retry this request."})
         except KeyError:
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Operation not found."})
@@ -253,34 +213,11 @@ def create_server(path, port=8080, service_token="", *, owner_secret=None, belo_
     server = ThreadingHTTPServer((address, port), BankingHandler)
     server.ledger = ledger
     server.access = access
-    server.belo = None
     server.belo_approvals = belo_approvals if owner_secret is not None else None
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     if owner_secret is not None:
         server.service_host = f"payments:{server.server_port}"
         server.allowed_hosts.add(server.service_host)
-    return server
-
-
-def create_hosted_server(env, port=8080, table=None):
-    host = public_host(env["BANK_PUBLIC_URL"])
-    access = HostedAccess(env["BANK_OWNER_SECRET"], env["BANK_SERVICE_TOKEN"])
-    internal = {h.strip() for h in env.get("BANK_INTERNAL_HOSTS", "").split(",") if h.strip()}
-    if any(not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", host) for host in internal):
-        raise ValueError("BANK_INTERNAL_HOSTS must list exact hosts with optional ports")
-    ledger = DynamoLedger(table if table is not None else DynamoTable(env["BANK_TABLE"]))
-    trust_gateway = env.get("BANK_TRUST_API_GATEWAY") == "1"
-    if trust_gateway and not re.fullmatch(r"[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com", host):
-        raise ValueError("BANK_TRUST_API_GATEWAY requires the exact AWS HTTP API public host")
-    provider = belo_hosted.configure(env, access, ledger.table, host)
-    server = ThreadingHTTPServer(("0.0.0.0", port), BankingHandler)
-    server.belo = provider
-    server.belo_approvals = None
-    server.trust_api_gateway = trust_gateway
-    server.ledger = ledger
-    server.access = access
-    server.public_host = host
-    server.allowed_hosts = internal | {host, f"localhost:{server.server_port}", f"127.0.0.1:{server.server_port}"}
     return server
 
 
@@ -290,19 +227,16 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     os.umask(0o077)
-    if os.environ.get("BANK_HOSTED") == "1":
-        server = create_hosted_server(os.environ, args.port)
-    else:
-        args.db.parent.mkdir(parents=True, exist_ok=True)
-        owner = os.getenv("BANK_OWNER_SECRET", "") if os.getenv("BANK_LOCAL_COMPOSE") == "1" else None
-        approvals = None
-        if owner is not None and os.getenv("BANK_BELO_APPROVALS") == "1":
-            approvals = BeloApprovals(args.db.with_name("belo-decisions.sqlite3"),
-                                      binding_path=Path("/gateway-data/gateway.sqlite3"))
-        server = create_server(args.db, args.port, os.environ.get("BANK_SERVICE_TOKEN", ""),
-                               owner_secret=owner, belo_approvals=approvals)
-        if owner is None:
-            print(f"Open the owner sign-in link within 10 minutes:\nhttp://127.0.0.1:{server.server_port}/#login={server.access.login_key}", flush=True)
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    owner = os.getenv("BANK_OWNER_SECRET", "") if os.getenv("BANK_LOCAL_COMPOSE") == "1" else None
+    approvals = None
+    if owner is not None and os.getenv("BANK_BELO_APPROVALS") == "1":
+        approvals = BeloApprovals(args.db.with_name("belo-decisions.sqlite3"),
+                                  binding_path=Path("/gateway-data/gateway.sqlite3"))
+    server = create_server(args.db, args.port, os.environ.get("BANK_SERVICE_TOKEN", ""),
+                           owner_secret=owner, belo_approvals=approvals)
+    if owner is None:
+        print(f"Open the owner sign-in link within 10 minutes:\nhttp://127.0.0.1:{server.server_port}/#login={server.access.login_key}", flush=True)
     with server:
         try:
             server.serve_forever()

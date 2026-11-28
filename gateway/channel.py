@@ -96,14 +96,11 @@ def agent_delivery_marker(profile, event):
 
 
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None, interpreter=None, agent=None):
+    def __init__(self, ledger, bank, whatsapp, public_url, transcriber=None, speaker=None, connector=None, interpreter=None, agent=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
-        self.hermes = hermes
         self.transcriber = transcriber
-        if transcriber is None and hasattr(hermes, "transcribe"):
-            self.transcriber = hermes
         self.speaker = speaker
         self.connector = connector if connector is not None else BalanceConnector()
         self.interpreter = interpreter
@@ -322,16 +319,6 @@ class Channel:
         if bitcoin == "ambiguous":
             return ("Para consultar solo BTC, escribe «saldo en BTC»." if spanish else
                     "To check BTC only, send “BTC balance”.")
-        if self.hermes:
-            intent = self.hermes.classify(content)
-            if intent == "balance":
-                state.check()
-                if state.binding.get("belo_connector"):
-                    return ("Escribe «saldo» para consultar tu cuenta de belo." if spanish else
-                            "Send “balance” to check your belo account.")
-                return self.balance(spanish)
-            if intent == "payment":
-                return clarification
         return HELP_ES if spanish else HELP
 
     def semantic_reply(self, state, text, private_reference, spanish):

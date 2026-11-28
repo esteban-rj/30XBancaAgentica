@@ -46,9 +46,8 @@ def requested_scopes(scopes, redirect_uri):
 def register_client(redirect_uri):
     parsed = urlsplit(redirect_uri)
     local = parsed.hostname == "127.0.0.1" and parsed.scheme == "http" and parsed.path == "/callback"
-    hosted = parsed.scheme == "https" and parsed.path == "/belo/callback" and parsed.hostname
-    if not (local or hosted) or parsed.username or parsed.password or parsed.fragment or parsed.query:
-        raise DiscoveryError("Use the exact hosted HTTPS callback or the local loopback callback URL.")
+    if not local or parsed.username or parsed.password or parsed.fragment or parsed.query:
+        raise DiscoveryError("Use the exact local loopback callback URL.")
     metadata = dict(client_name="30X Agentic Banking", redirect_uris=[redirect_uri],
                     grant_types=["authorization_code"], response_types=["code"], token_endpoint_auth_method="none")
     with closing(http.client.HTTPSConnection(ISSUER, timeout=15)) as connection:

@@ -91,9 +91,8 @@ class ComposeGatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.configured(LOCAL)
 
-    def test_active_local_gateway_routes_balance_without_aws_and_logs_only_provider_outcomes(self):
+    def test_active_local_gateway_routes_balance_and_logs_only_provider_outcomes(self):
         webhook = self.configured({**LOCAL, **META, "GATEWAY_STT_PROVIDER": "auto"})
-        self.assertIsNone(webhook.channel.hermes)
         self.assertIsNone(webhook.channel.transcriber)
         accepted = {"messages": [{"id": "private-graph-id"}]}
         graph = Mock(return_value=accepted)
@@ -119,7 +118,6 @@ class ComposeGatewayTests(unittest.TestCase):
         webhook = self.configured({**LOCAL, **META, "OPENAI_TRANSCRIPTION_API_KEY": "speech-key"})
         adapter = webhook.channel.transcriber
         self.assertIsInstance(adapter, OpenAIDirectTranscriber)
-        self.assertIsNone(webhook.channel.hermes)
         audio = b"OggS synthetic audio"
         adapter.transport = Mock(return_value={"text": "Saldo."})
         self.assertEqual(adapter.transcribe(audio), "Saldo.")
