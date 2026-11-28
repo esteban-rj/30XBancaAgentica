@@ -18,9 +18,12 @@ Open **Settings → Environments → dev** in the project repository. Enter thes
 | `WHATSAPP_CLOUD_ACCESS_TOKEN` | Secret | Meta access token for sending messages and accessing media. |
 | `WHATSAPP_CLOUD_APP_SECRET` | Secret | Meta app secret for verifying signatures on incoming events. |
 | `WHATSAPP_CLOUD_VERIFY_TOKEN` | Secret | Your random verification token for the initial webhook handshake. |
-| `GATEWAY_STT_PROVIDER` | Optional variable | `hermes` selects Hermes transcription. Set `sol` to use Sol for Colombian Spanish. |
+| `GATEWAY_STT_PROVIDER` | Optional variable | `hermes` runs Whisper locally in the gateway. Select `openai` for the OpenAI Transcriptions API or `sol` for Sol. |
+| `OPENAI_TRANSCRIPTION_API_KEY` | Secret for `openai` | Create a project API key with permission to call `/v1/audio/transcriptions`. The gateway uses it to transcribe new voice notes from the linked WhatsApp number. [OpenAI API keys](https://platform.openai.com/api-keys) |
 | `GATEWAY_TTS_PROVIDER` | Optional variable | `sol` enables spoken replies to voice notes; `off` uses text replies. |
 | `SOL_API_KEY` | Optional secret | Required if either voice provider is `sol`. |
+
+To enable OpenAI, add the key to the GitHub **dev** environment secrets, set the environment variable `GATEWAY_STT_PROVIDER` to `openai`, and deploy the **whatsapp** component. The gateway sends the recording to `gpt-transcribe` with a Spanish language hint. OpenAI bills the API project for usage. The wallet service reads the balance after transcription. [OpenAI file transcription guide](https://developers.openai.com/api/docs/guides/speech-to-text)
 
 ## Deploy and register the webhook
 

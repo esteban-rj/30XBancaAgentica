@@ -68,6 +68,7 @@ jobs:
           WHATSAPP_CLOUD_ACCESS_TOKEN: ${{ secrets.WHATSAPP_CLOUD_ACCESS_TOKEN }}
           WHATSAPP_CLOUD_VERIFY_TOKEN: ${{ secrets.WHATSAPP_CLOUD_VERIFY_TOKEN }}
           SOL_API_KEY: ${{ secrets.SOL_API_KEY }}
+          OPENAI_TRANSCRIPTION_API_KEY: ${{ inputs.components == 'whatsapp' && vars.GATEWAY_STT_PROVIDER == 'openai' && secrets.OPENAI_TRANSCRIPTION_API_KEY || '' }}
           GATEWAY_STT_PROVIDER: ${{ vars.GATEWAY_STT_PROVIDER }}
           GATEWAY_TTS_PROVIDER: ${{ vars.GATEWAY_TTS_PROVIDER }}
           HERMES_BEDROCK_MODEL: ${{ vars.HERMES_BEDROCK_MODEL }}

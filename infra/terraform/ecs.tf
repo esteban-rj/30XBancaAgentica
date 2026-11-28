@@ -48,7 +48,8 @@ locals {
       WHATSAPP_GRAPH_VERSION         = try(var.gateway_deployment.whatsapp_graph_version, null)
     }
   }
-  uses_sol = try(var.gateway_deployment.stt_provider == "sol" || var.gateway_deployment.tts_provider == "sol", false)
+  uses_sol    = try(var.gateway_deployment.stt_provider == "sol" || var.gateway_deployment.tts_provider == "sol", false)
+  uses_openai = try(local.deployments.gateway.stt_provider == "openai", false)
   secret_keys = {
     payments = ["BANK_OWNER_SECRET", "BANK_SERVICE_TOKEN"]
     gateway = concat([
@@ -66,9 +67,12 @@ locals {
 }
 
 data "aws_secretsmanager_secret" "runtime" {
-  for_each = local.deployments
+  for_each = merge(
+    { for application, deployment in local.deployments : application => deployment.secret_arn },
+    local.uses_openai ? { gateway_openai = var.gateway_deployment.openai_secret_arn } : {},
+  )
 
-  arn = each.value.secret_arn
+  arn = each.value
 
   lifecycle {
     postcondition {
@@ -121,9 +125,13 @@ resource "aws_ecs_task_definition" "app" {
       for name, value in local.environment[each.key] : { name = name, value = value } if value != null
     ]
     secrets = [
-      for name, reference in merge(local.secret_references[each.key], each.key == "gateway" ? {
-        BANK_SERVICE_TOKEN = local.secret_references.payments.BANK_SERVICE_TOKEN
-      } : {}) : { name = name, valueFrom = reference }
+      for name, reference in merge(
+        local.secret_references[each.key],
+        each.key == "gateway" ? { BANK_SERVICE_TOKEN = local.secret_references.payments.BANK_SERVICE_TOKEN } : {},
+        each.key == "gateway" && local.uses_openai ? {
+          OPENAI_TRANSCRIPTION_API_KEY = "${data.aws_secretsmanager_secret.runtime["gateway_openai"].arn}:OPENAI_TRANSCRIPTION_API_KEY::${var.gateway_deployment.openai_secret_version_id}"
+        } : {},
+      ) : { name = name, valueFrom = reference }
     ]
     logConfiguration = {
       logDriver = "awslogs"

@@ -121,10 +121,15 @@ class BedrockIntent:
 
 
 class Hermes:
-    def __init__(self, python, source_root, bedrock_model=None):
+    def __init__(self, python, source_root, bedrock_model=None, *, stt_provider="hermes"):
+        if stt_provider not in ("hermes", "openai"):
+            raise ValueError("Unsupported Hermes transcription provider.")
+        if stt_provider == "openai" and not os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip():
+            raise ValueError("OpenAI transcription requires OPENAI_TRANSCRIPTION_API_KEY.")
         self.python = python
         self.root = str(Path(source_root).resolve(strict=True))
         self.model = bedrock_model
+        self.stt_provider = stt_provider
         self.worker = str(Path(__file__).with_name("hermes_worker.py").resolve())
 
     def invoke(self, action, value):
@@ -137,12 +142,14 @@ class Hermes:
                 "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
                 "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME",
             })
+        elif action == "transcribe_openai":
+            allowed.add("OPENAI_TRANSCRIPTION_API_KEY")
         else:
             allowed.update({"HERMES_LOCAL_STT_LANGUAGE", "VOICE_TOOLS_OPENAI_KEY", "GROQ_API_KEY", "HF_HOME",
                             "HF_HUB_OFFLINE", "OMP_NUM_THREADS"})
         env = {k: os.environ[k] for k in allowed if k in os.environ}
         command = [self.python, "-I", self.worker, self.root, action]
-        result = subprocess.run(command, input=json.dumps(value), capture_output=True, text=True,
+        result = subprocess.run(command, input=json.dumps(value), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                 cwd=self.root, env=env, timeout=90, check=True)
         return json.loads(result.stdout)
 
@@ -150,6 +157,11 @@ class Hermes:
         with tempfile.NamedTemporaryFile(suffix=".ogg") as recording:
             recording.write(audio)
             recording.flush()
+            if self.stt_provider == "openai":
+                try:
+                    return self.invoke("transcribe_openai", {"file": recording.name})
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    return None
             return self.invoke("transcribe", {"file": recording.name})
 
     def classify(self, content):

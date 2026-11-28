@@ -1,5 +1,7 @@
 import contextlib
 import json
+import logging
+import os
 import sys
 
 
@@ -13,6 +15,15 @@ def main():
 
             response = transcribe_audio(data["file"])
             answer = response.get("transcript") if response.get("success") else None
+        elif action == "transcribe_openai":
+            logging.disable(logging.CRITICAL)
+            from tools.transcription_cloud import _transcribe_openai
+
+            response = _transcribe_openai(
+                data["file"], "gpt-transcribe", api_key=os.environ["OPENAI_TRANSCRIPTION_API_KEY"],
+                base_url="https://api.openai.com/v1", language="es",
+            )
+            answer = response.get("transcript") if response.get("success") and response.get("provider") == "openai" else None
         elif action == "classify":
             from agent.auxiliary_client import call_llm
 
