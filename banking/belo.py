@@ -20,6 +20,7 @@ MAX_TOOLS = 4096
 BALANCE_TOOL = "account.balances"
 LOCAL_BALANCE_TOOLS = ("belo_get_balances", BALANCE_TOOL)
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+BEARER = re.compile(r"[A-Za-z0-9._~+/=-]{1,8192}")
 
 
 class DiscoveryError(Exception):
@@ -171,19 +172,24 @@ def verify_balance_tool(token):
     _catalog(token, balance="verify", tool_names=LOCAL_BALANCE_TOOLS)
 
 
+def discover_balance_tool(token):
+    return _catalog(token, balance="verify", tool_names=LOCAL_BALANCE_TOOLS, seconds=6)
+
+
 def check_balance_access(token):
     _catalog(token, balance="read")
     return {"confirmed": True}
 
 
-def read_balances(token):
+def read_balances(token, *, expected_tool=None):
     from .balance_data import balances_from_mcp
 
-    return balances_from_mcp(_catalog(token, balance="read", tool_names=LOCAL_BALANCE_TOOLS, seconds=6))
+    return balances_from_mcp(_catalog(token, balance="read", tool_names=LOCAL_BALANCE_TOOLS, seconds=6,
+                                      expected_tool=expected_tool))
 
 
-def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLINE):
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token):
+def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLINE, expected_tool=None):
+    if not isinstance(token, str) or not BEARER.fullmatch(token):
         raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": VERSIONS[0], "capabilities": {},
@@ -228,8 +234,10 @@ def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLIN
             selected = next((name for name in tool_names if name in compatible_tools), None)
             if selected is None:
                 raise UnsupportedBalanceTool("The advertised balance tool lacks a compatible read-only, no-argument contract.")
+            if expected_tool is not None and selected != expected_tool:
+                raise UnsupportedBalanceTool("The authorized balance tool changed.")
             if balance == "verify":
-                return
+                return selected
             call = {"jsonrpc": "2.0", "id": page + 3, "method": "tools/call",
                     "params": {"name": selected, "arguments": {}}}
             reply, _ = exchange(token, call, deadline, version, session)

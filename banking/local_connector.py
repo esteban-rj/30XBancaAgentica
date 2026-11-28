@@ -5,16 +5,18 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
 import tempfile
 import time
 import webbrowser
-from contextlib import closing, suppress
+from contextlib import closing, nullcontext, suppress
 from pathlib import Path
 
 from .balance_data import pairing_digest
 from .belo import AuthorizationRejected, DiscoveryError, UnsupportedBalanceTool, read_balances, verify_balance_tool
-from .belo_oauth import authorize_local, register_client
+from .belo_oauth import SCOPE, authorize_local, register_client
+from .hermes_mcp import grant_broker
 
 
 AWS_GATEWAY_HOST = "9jc04w8fwh.execute-api.us-east-2.amazonaws.com"
@@ -154,6 +156,10 @@ def select_sender(supplied):
             print(str(error), file=sys.stderr)
 
 
+def stop_connector(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Connect this Mac to the 30X development WhatsApp balance gateway.")
     options = parser.add_mutually_exclusive_group()
@@ -175,6 +181,7 @@ def main(argv=None):
         grant = authorize_local(client_id, 8765, None if in_container else webbrowser.open, compose_callback=in_container)
         token = grant["access_token"]
         lifetime = grant.get("expires_in", 900)
+        scope = grant.get("scope", SCOPE)
         del grant
         if type(lifetime) is not int or not 0 < lifetime <= 2**31:
             raise DiscoveryError("The provider returned an invalid authorization lifetime.")
@@ -187,10 +194,12 @@ def main(argv=None):
             raise DiscoveryError("belo authorization expired. Restart the connector to authorize again.")
         key = secrets.token_urlsafe(32)
         pairing = pairing_digest(sender, key)
-        print("From your paired WhatsApp number, send this text to the agent:", flush=True)
-        print("conecta belo " + pairing, flush=True)
-        print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)
-        serve(token, expires - time.monotonic(), key, mode=destination)
+        session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
+        with session:
+            print("From your paired WhatsApp number, send this text to the agent:", flush=True)
+            print("conecta belo " + pairing, flush=True)
+            print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)
+            serve(token, expires - time.monotonic(), key, mode=destination)
     except DiscoveryError as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -206,4 +215,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if os.environ.get("BELO_CONNECTOR_MODE") == "compose":
+        signal.signal(signal.SIGTERM, stop_connector)
     sys.exit(main())
