@@ -40,7 +40,7 @@ def main():
     hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"])
     with tempfile.TemporaryDirectory() as directory:
         bindings = Ledger(str(Path(directory) / "bindings.sqlite"))
-        channel = Channel(bindings, bank, whatsapp, hermes, "https://wallet.invalid")
+        channel = Channel(bindings, bank, whatsapp, "https://wallet.invalid", transcriber=hermes)
         webhook = Webhook("fixture", "fixture", phone, channel)
 
         def deliver(message_id, kind, data):

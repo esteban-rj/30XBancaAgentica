@@ -4,14 +4,13 @@ import os
 import re
 import sqlite3
 import subprocess
-import sys
 from contextlib import ExitStack
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from .channel import Channel, Ledger, Webhook
-from .clients import BankAPI, BedrockIntent, BelocitoClient, Hermes, HermesIntentClient, WhatsApp
+from .clients import BankAPI, BelocitoClient, Hermes, HermesIntentClient, WhatsApp
 from .connector import POLL, RESULT, connector_bearer
 from .demo_tools import DEMO_PATH
 from .openai_speech import OpenAIDirectTranscriber
@@ -130,17 +129,10 @@ def configure_webhook(ledger, stack):
         raise ValueError("Unsupported gateway speech provider.")
     if provider == "openai" and not os.getenv("HERMES_PYTHON"):
         raise ValueError("OpenAI transcription requires the Hermes runtime.")
-    hermes = None
-    if os.environ.get("HERMES_PYTHON"):
-        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"),
-                        stt_provider="openai" if provider == "openai" else "hermes")
-    classifier = hermes
-    if not hermes and os.getenv("GATEWAY_BEDROCK_MODEL"):
-        import boto3
-
-        classifier = BedrockIntent(boto3.client("bedrock-runtime"), os.environ["GATEWAY_BEDROCK_MODEL"])
-    transcriber = hermes
+    transcriber = None
     speaker = None
+    if provider in ("hermes", "openai") and os.getenv("HERMES_PYTHON"):
+        transcriber = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], stt_provider=provider)
     if provider == "openai-direct":
         transcriber = OpenAIDirectTranscriber(os.getenv("OPENAI_TRANSCRIPTION_API_KEY"))
     if "sol" in (provider, tts_provider):
@@ -155,10 +147,8 @@ def configure_webhook(ledger, stack):
     interpreter = HermesIntentClient(intent_url, audit=audit) if intent_url else None
     agent_url = os.getenv("HERMES_AGENT_URL")
     agent = BelocitoClient(agent_url, audit=audit) if agent_url else None
-    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker,
+    channel = Channel(ledger, bank, whatsapp, os.environ["BANK_PUBLIC_URL"], transcriber, speaker,
                       interpreter=interpreter, agent=agent)
-    if provider == "off":
-        channel.transcriber = None
     return Webhook(secret, verify, phone, channel, audit=audit)
 
 
@@ -184,21 +174,11 @@ def main():
             parser.exit(1, "Meta could not be reached. Retry the credential check.\n")
         print("Meta verified the access token, phone ID and app secret.")
         return
-    if os.getenv("GATEWAY_TABLE"):
-        import boto3
-        from .dynamo import DynamoLedger
-
-        ledger = DynamoLedger(os.environ["GATEWAY_TABLE"], boto3.client("dynamodb"))
-    else:
-        ledger = Ledger(os.environ["GATEWAY_DB"])
+    ledger = Ledger(os.environ["GATEWAY_DB"])
     if args.action == "link":
         if args.code_file:
             with open(args.code_file, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as destination:
                 print(ledger.invite(args.wa_id), file=destination)
-        elif os.getenv("GATEWAY_TABLE"):
-            if not sys.stdout.isatty():
-                parser.error("Use an interactive owner terminal or --code-file to receive the pairing code.")
-            print(ledger.invite(args.wa_id))
         else:
             print(ledger.invite(args.wa_id))
         return

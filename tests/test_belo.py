@@ -168,7 +168,7 @@ class DiscoveryTests(unittest.TestCase):
                     belo.check_balance_access(TOKEN)
                 self.assertNotIn("private", str(error.exception))
 
-    def test_library_deadline_applies_to_hosted_discovery(self):
+    def test_library_deadline_applies_to_discovery(self):
         calls = self.responses()
         with patch.object(belo.time, "monotonic", side_effect=[100, 131]):
             with self.assertRaisesRegex(belo.DiscoveryError, "timed out"):

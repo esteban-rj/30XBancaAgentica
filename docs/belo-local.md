@@ -1,6 +1,6 @@
-# Read your belo balance in WhatsApp
+# Connect belo to BELOCITO in WhatsApp
 
-Use your Mac to authorize read-only access to belo and keep the connector running while you test. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. The belo access token stays in the connector's memory. [WhatsApp balance flow](../README.md#read-your-belo-balance-from-whatsapp)
+Authorize belo on the Mac and keep the connector running while you use BELOCITO. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. An expanded session keeps the belo access token in the connector's memory and separates the chat tools from owner approval. [WhatsApp balance flow](../README.md#read-your-belo-balance-from-whatsapp)
 
 ## Authorize the connector on your Mac
 
@@ -8,21 +8,40 @@ Use your Mac to authorize read-only access to belo and keep the connector runnin
 2. Start the interactive connector. Compose publishes the callback on Mac loopback port 8765 for this session. The connector uses the existing public `BELO_CLIENT_ID` when supplied. Otherwise it reuses the client ID in its volume or registers one on first use.
 
    ```sh
-   docker compose run --rm --service-ports connector
+   docker compose run --rm --service-ports connector --register --expanded
    ```
 
-3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. Open the consent URL from Terminal in a browser on this same Mac. Sign in to the intended account on the belo authorization page and review the `account:read` permission. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
+3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. Open the consent URL from Terminal in a browser on this same Mac. Sign in to the intended belo account and review the requested scopes. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
 4. In the private WhatsApp chat with the test sender, send the full **`conecta belo …`** text printed in Terminal. The part after `belo` is a pairing digest specific to this phone number and connector run. Wait for **“Conector de belo vinculado”**. Keep provider tokens, sign-in codes and callback URLs out of chat.
 
-After sign-in, the Mac checks the authenticated catalog for the read-only balance tool. For a current grant, the connector opens a per-binding Unix socket on the private Docker volume. Hermes reads the short-lived grant in memory and calls the authenticated MCP directly. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema.
+After sign-in, Terminal lists the scopes returned by belo and the number of tools exposed to BELOCITO. The connector checks the authenticated MCP catalog and opens a Unix socket for the current pairing. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema. For a balance-only session, run the same command without `--expanded`.
 
 ## Check the balance
 
 1. Send **`saldo`** as a new text message. Look for BELOCITO’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
 2. With the Mac still awake and connected, enable OpenAI transcription in the gateway and send a new WhatsApp voice note saying **“saldo”**. The gateway obtains a transcript, Hermes selects the tool and creates the reply, and WhatsApp delivers it as text.
-3. Send **`presupuesto`** to read the demo budget. The connector only reads account balances. Payments and spending rules use the demo wallet.
+3. Send **`presupuesto`** to read the demo budget. Budget rules and demo bill payments use the synthetic wallet.
 
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
+
+## Expanded belo permissions
+
+| Scope | What BELOCITO can do |
+| --- | --- |
+| `account:read` | Read available balances by asset. |
+| `contacts:read` | List contacts or look up a saved contact. |
+| `deposits:read` | Show receiving addresses and their networks. |
+| `pix:read` | Look up a Pix recipient or an indicative price. |
+| `pix:write` | Prepare a Pix quote for owner approval. |
+| `swaps:execute` | Prepare an asset conversion quote for owner approval. |
+| `transactions:read` | List transactions, find a transaction and check its status. |
+| `transfers:initiate` | Prepare a transfer quote for owner approval. |
+| `transfers:read` | Check supported networks, limits and fees for an asset. |
+| `vaults:read` | List vaults and read their details. |
+
+For a read-only check, try **“¿Qué redes admite belo para transferir USDT?”**. If a tool is absent from belo's authenticated catalog or needs an ungranted scope, the connector leaves it unavailable.
+
+To move money, ask for a quote and specify the intended amount, currency and destination or conversion pair. Open the review link **in a browser on the Mac**, sign in to the owner UI with the local owner key, and review the exact debit, destination, fees and expiry. Select approve or reject. For a pending provider decision, finish the requested approval in belo and check the status of the original operation. A WhatsApp reply, including “sí”, cannot approve a debit. If belo requires Pix terms, review and accept them through belo's own interface before asking for a quote.
 
 | What you see | What to do |
 | --- | --- |
@@ -34,6 +53,6 @@ For a single asset, send **“¿Todavía tengo USDC disponible?”** or record *
 
 ## Disconnect and reconnect
 
-Send **`desconecta belo`** from the paired phone to return balance queries to the demo wallet. Press **Control-C** in Terminal to stop the connector and discard its in-memory credentials. To reconnect with the saved public client ID, run `docker compose run --rm --service-ports connector` again, authorize belo again and send the new pairing command from the same phone.
+Send **`desconecta belo`** from the paired phone to return balance queries to the demo wallet. Press **Control-C** in Terminal to stop the connector and discard its in-memory credentials. To reconnect with the saved public client ID, repeat the authorization command and send the new pairing command from the same phone.
 
-A connector session opened before the BELOCITO upgrade can keep serving its existing paired phone through the previous private transport. A renewed grant uses the direct Hermes MCP client. Provider grants and balance replies stay in process memory. A gateway restart during a lookup can require a new `saldo` message. The phone binding persists in the gateway volume. The connector reaches the gateway over the private local connection, independently of the public webhook tunnel.
+The phone binding persists in the gateway volume. The expanded connector keeps each quote in memory until approval, expiry or restart. The owner service records decisions in its local SQLite database. After an uncertain result, it checks the original provider ID. The connector reaches the gateway over a private local connection independent of the public webhook tunnel.

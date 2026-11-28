@@ -8,11 +8,6 @@ __pycache__/
 var/
 *.sqlite3
 *.sqlite3-*
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-*.tfvars
 coverage.xml
 .coverage
 .pytest_cache/

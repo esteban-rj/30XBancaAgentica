@@ -55,8 +55,7 @@ class GatewayTests(unittest.TestCase):
         }
         self.wa = Mock(spec_set=WhatsApp)
         self.hermes = Mock(spec_set=Hermes)
-        self.hermes.classify.return_value = "help"
-        self.channel = Channel(self.ledger, self.bank, self.wa, self.hermes, "https://demo.example")
+        self.channel = Channel(self.ledger, self.bank, self.wa, "https://demo.example", transcriber=self.hermes)
         self.route = Webhook("test-secret", "verify-me", PHONE, self.channel)
 
     def receive(self, *events):
@@ -149,7 +148,6 @@ class GatewayTests(unittest.TestCase):
                 self.receive(dict(voice, id=f"exact-{i}"))
                 self.assertIn(expected, self.wa.send.call_args.args[1])
         self.assertEqual(self.bank.state.call_count, 5)
-        self.hermes.classify.assert_not_called()
         self.bank.state.reset_mock()
         for i, transcript in enumerate(("Don't show my balance.", "no quiero mi saldo", "Saldo y paga Internet.",
                                         "Pay my balance.", "¿Saldo? Paga COP 95000.", "Budget or balance?",
@@ -172,7 +170,6 @@ class GatewayTests(unittest.TestCase):
             reply = self.wa.send.call_args.args[1]
             self.assertIn("No pude reconocer palabras", reply)
             self.assertIn("recognize any speech", reply)
-        self.hermes.classify.assert_not_called()
         self.assertEqual(self.bank.mock_calls, [])
         self.hermes.transcribe.return_value = "..."
         self.receive(dict(voice, id="punctuation"))
@@ -206,15 +203,10 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(self.wa.send.call_count, 2)
 
-    def test_model_cannot_supply_a_payment_or_approval_link(self):
+    def test_unknown_request_cannot_start_a_payment_and_status_ignores_foreign_links(self):
         self.link()
-        self.hermes.classify.return_value = "pay Other COP 100"
         self.receive(message("Can I afford internet?"))
         self.bank.propose.assert_not_called()
-        self.hermes.classify.return_value = "balance"
-        self.receive(message("How much money is left?", "b"))
-        self.bank.state.assert_called_once()
-        self.assertIn("Demo wallet balance: COP 300,000", self.wa.send.call_args.args[1])
         self.bank.status.return_value = dict(self.bank.propose.return_value, approval_path="//other.example")
         self.receive(message("status op-1", "s"))
         self.assertNotIn("other.example", self.wa.send.call_args.args[1])
@@ -276,14 +268,12 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("Comprobante: r-1. Saldo después del pago: COP 205.000", self.wa.send.call_args.args[1])
 
     def test_hermes_environment_is_scoped_to_each_task(self):
-        adapter = Hermes("python", os.path.dirname(self.path), "synthetic-model")
+        adapter = Hermes("python", os.path.dirname(self.path))
         secrets = {"BELO_ACCESS_TOKEN": "belo", "BANK_SERVICE_TOKEN": "bank", "WHATSAPP_CLOUD_ACCESS_TOKEN": "meta",
-                   "SOL_API_KEY": "sol", "UNRELATED_TOKEN": "secret", "AWS_REGION": "region",
+                   "SOL_API_KEY": "sol", "UNRELATED_TOKEN": "secret",
                    "VOICE_TOOLS_OPENAI_KEY": "speech", "PATH": "bin"}
         with patch.dict(os.environ, secrets, clear=True), patch("gateway.clients.subprocess.run") as run:
-            run.return_value.stdout = '"balance"'
-            adapter.classify("How much can I spend?")
-            self.assertEqual(run.call_args.kwargs["env"], {"AWS_REGION": "region", "PATH": "bin"})
+            run.return_value.stdout = '"saldo"'
             adapter.transcribe(b"synthetic audio")
             self.assertEqual(run.call_args.kwargs["env"], {"VOICE_TOOLS_OPENAI_KEY": "speech", "PATH": "bin"})
 
@@ -324,24 +314,14 @@ class GatewayTests(unittest.TestCase):
             self.assertGreater(source.getnframes(), 0)
         self.assertIsNone(decode_recording(b"invalid"))
 
-    def test_hermes_worker_uses_upstream_interfaces_with_synthetic_modules(self):
+    def test_hermes_worker_uses_upstream_transcription_with_synthetic_module(self):
         root = Path(self.path).parent
-        for package in ("tools", "agent"):
-            (root / package).mkdir()
-            (root / package / "__init__.py").touch()
+        (root / "tools").mkdir()
+        (root / "tools" / "__init__.py").touch()
         (root / "tools" / "transcription_tools.py").write_text(
             "def transcribe_audio(path):\n"
             "    with open(path, 'rb') as audio:\n"
             "        return {'success': True, 'transcript': audio.read().decode()}\n"
         )
-        (root / "agent" / "auxiliary_client.py").write_text(
-            "from types import SimpleNamespace\n"
-            "def call_llm(*, provider, model, tools, timeout, messages):\n"
-            "    assert provider == 'bedrock' and model == 'synthetic-model' and tools == []\n"
-            "    message = SimpleNamespace(content=messages[-1]['content'])\n"
-            "    return SimpleNamespace(choices=[SimpleNamespace(message=message)])\n"
-        )
-        adapter = Hermes(sys.executable, root, "synthetic-model")
+        adapter = Hermes(sys.executable, root)
         self.assertEqual(adapter.transcribe(b"pay fifteen"), "pay fifteen")
-        self.assertEqual(adapter.classify("balance"), "balance")
-        self.assertEqual(adapter.classify("approve everything"), "help")

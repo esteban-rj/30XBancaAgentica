@@ -15,11 +15,10 @@ from pathlib import Path
 
 from .balance_data import pairing_digest
 from .belo import AuthorizationRejected, DiscoveryError, UnsupportedBalanceTool, read_balances, verify_balance_tool
-from .belo_oauth import SCOPE, authorize_local, register_client
+from .belo_oauth import EXPANDED_SCOPES, SCOPE, authorize_local, register_client
 from .hermes_mcp import grant_broker
 
 
-AWS_GATEWAY_HOST = "9jc04w8fwh.execute-api.us-east-2.amazonaws.com"
 CALLBACK = "http://127.0.0.1:8765/callback"
 CLIENT_ID = re.compile(r"[A-Za-z0-9._~:-]{1,512}")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
@@ -58,11 +57,9 @@ def select_client(directory, supplied, register, fallback=None):
 
 
 def gateway_call(session_key, operation, data, *, mode="local"):
-    endpoints = {"local": (http.client.HTTPConnection, "127.0.0.1:8081"), "compose": (http.client.HTTPConnection, "gateway:8081"),
-                 "aws": (http.client.HTTPSConnection, AWS_GATEWAY_HOST)}
-    connection_type, host = endpoints[mode]
+    host = {"local": "127.0.0.1:8081", "compose": "gateway:8081"}[mode]
     headers = {"Authorization": "Bearer " + session_key, "Content-Type": "application/json", "Accept": "application/json"}
-    with closing(connection_type(host, timeout=5)) as connection:
+    with closing(http.client.HTTPConnection(host, timeout=5)) as connection:
         connection.request("POST", "/whatsapp/connector/" + operation, json.dumps(data).encode(), headers)
         with connection.getresponse() as response:
             if operation == "result" and response.status == 409:
@@ -166,19 +163,23 @@ def main(argv=None):
     options.add_argument("--client-id", help="Use an existing public client registered for this Mac's callback.")
     options.add_argument("--register", action="store_true", help="Register a public loopback client if none was saved.")
     parser.add_argument("--sender", help="WhatsApp sender ID, including country code, digits only.")
-    parser.add_argument("--gateway", choices=("local", "aws"), help="Gateway for a native connector (default: local).")
+    parser.add_argument("--expanded", action="store_true", help="Request all ten verified belo permissions.")
     args = parser.parse_args(argv)
     mode = os.environ.get("BELO_CONNECTOR_MODE", "local")
-    if mode not in ("local", "compose") or (mode == "compose" and args.gateway):
-        parser.error("Use the Compose connector with its internal gateway, or run natively with --gateway.")
+    if mode not in ("local", "compose"):
+        parser.error("Use the Compose connector with its internal gateway, or run natively on the Mac.")
     in_container = mode == "compose"
-    destination = args.gateway or mode
+    if args.expanded and not in_container:
+        parser.error("Expanded authorization requires the local Docker Compose connector.")
     directory = Path("/data") if in_container else Path.home() / "Library" / "Application Support" / "30X Agentic Banking"
     try:
         sender = select_sender(args.sender)
         client_id = select_client(directory, args.client_id, args.register, os.environ.get("BELO_CLIENT_ID") or None)
-        print("Authorize account:read in your browser on this Mac.", flush=True)
-        grant = authorize_local(client_id, 8765, None if in_container else webbrowser.open, compose_callback=in_container)
+        print("Review the requested belo permissions in your browser on this Mac.", flush=True)
+        authorization = {"compose_callback": in_container}
+        if args.expanded:
+            authorization["scopes"] = EXPANDED_SCOPES
+        grant = authorize_local(client_id, 8765, None if in_container else webbrowser.open, **authorization)
         token = grant["access_token"]
         lifetime = grant.get("expires_in", 900)
         scope = grant.get("scope", SCOPE)
@@ -194,13 +195,20 @@ def main(argv=None):
             raise DiscoveryError("belo authorization expired. Restart the connector to authorize again.")
         key = secrets.token_urlsafe(32)
         pairing = pairing_digest(sender, key)
-        session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
-        with session:
+        if args.expanded:
+            from .belo_broker import expanded_broker
+            session = expanded_broker(pairing, token, scope, expires)
+        else:
+            session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
+        with session as bridge:
+            if args.expanded:
+                print("Granted permissions: " + ", ".join(sorted(bridge.scopes)), flush=True)
+                print(f"Exposed {len(bridge.available) + 1} read and proposal tools to BELOCITO.", flush=True)
             print("From your paired WhatsApp number, send this text to the agent:", flush=True)
             print("conecta belo " + pairing, flush=True)
             print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)
-            serve(token, expires - time.monotonic(), key, mode=destination)
-    except DiscoveryError as error:
+            serve(token, expires - time.monotonic(), key, mode=mode)
+    except (DiscoveryError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 1
     except EOFError:

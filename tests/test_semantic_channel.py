@@ -27,7 +27,7 @@ class SemanticChannelTests(unittest.TestCase):
         self.bank = Mock()
         self.bank.state.return_value = {"currency": "COP", "balance": 12000, "available_budget": 1800}
         self.wa, self.speech, self.speaker, self.relay, self.model = (Mock() for i in range(5))
-        self.channel = Channel(self.ledger, self.bank, self.wa, self.speech, "https://bank.invalid",
+        self.channel = Channel(self.ledger, self.bank, self.wa, "https://bank.invalid", transcriber=self.speech,
                                speaker=self.speaker, connector=self.relay, interpreter=self.model)
         self.digest = pairing_digest(OWNER, secrets.token_urlsafe(32))
         self.relay.read.return_value = ROWS
@@ -62,7 +62,6 @@ class SemanticChannelTests(unittest.TestCase):
                 self.assertRegex(reply, r"(?i)\bbelo\b")
                 self.wa.send.assert_called_with(OWNER, reply)
         self.speech.transcribe.assert_called_once()
-        self.speech.classify.assert_not_called()
         self.assertFalse(self.bank.mock_calls)
         self.assertFalse(self.relay.mock_calls)
 
@@ -81,7 +80,6 @@ class SemanticChannelTests(unittest.TestCase):
                 deliver(phrase, str(i))
         self.assertEqual(self.relay.read.call_count, 4)
         self.assertEqual(self.model.interpret.call_count, 4)
-        self.speech.classify.assert_not_called()
         self.speaker.synthesize.assert_not_called()
         self.bank.state.assert_not_called()
         self.model.interpret.return_value = intent("list_balances")
@@ -106,7 +104,6 @@ class SemanticChannelTests(unittest.TestCase):
         self.assertIn("Vuelve a intentarlo", self.text("saldo", "timeout"))
         self.assertFalse(self.bank.mock_calls)
         self.relay.read.assert_not_called()
-        self.speech.classify.assert_not_called()
 
     def test_controls_credentials_and_explicit_written_proposal_are_local(self):
         self.connect()

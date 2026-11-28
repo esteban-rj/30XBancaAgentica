@@ -18,14 +18,36 @@ from .belo import DiscoveryError, discover
 ISSUER = "bifrost.belo.app"
 RESOURCE = "https://b2b.belo.app"
 SCOPE = "account:read"
+EXPANDED_SCOPES = (
+    SCOPE,
+    "contacts:read",
+    "deposits:read",
+    "pix:read",
+    "pix:write",
+    "swaps:execute",
+    "transactions:read",
+    "transfers:initiate",
+    "transfers:read",
+    "vaults:read",
+)
+
+
+def requested_scopes(scopes, redirect_uri):
+    if scopes is None:
+        return (SCOPE,)
+    if (not isinstance(scopes, tuple) or not all(isinstance(scope, str) for scope in scopes)
+            or SCOPE not in scopes or not set(scopes).issubset(EXPANDED_SCOPES) or len(scopes) != len(set(scopes))):
+        raise DiscoveryError("Choose scopes supported by the local belo connector.")
+    if len(scopes) > 1 and not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/callback", redirect_uri):
+        raise DiscoveryError("Expanded authorization requires a loopback callback.")
+    return scopes
 
 
 def register_client(redirect_uri):
     parsed = urlsplit(redirect_uri)
     local = parsed.hostname == "127.0.0.1" and parsed.scheme == "http" and parsed.path == "/callback"
-    hosted = parsed.scheme == "https" and parsed.path == "/belo/callback" and parsed.hostname
-    if not (local or hosted) or parsed.username or parsed.password or parsed.fragment or parsed.query:
-        raise DiscoveryError("Use the exact hosted HTTPS callback or the local loopback callback URL.")
+    if not local or parsed.username or parsed.password or parsed.fragment or parsed.query:
+        raise DiscoveryError("Use the exact local loopback callback URL.")
     metadata = dict(client_name="30X Agentic Banking", redirect_uris=[redirect_uri],
                     grant_types=["authorization_code"], response_types=["code"], token_endpoint_auth_method="none")
     with closing(http.client.HTTPSConnection(ISSUER, timeout=15)) as connection:
@@ -46,16 +68,18 @@ def register_client(redirect_uri):
     return data["client_id"]
 
 
-def make_authorization(client_id, redirect_uri, state, verifier):
+def make_authorization(client_id, redirect_uri, state, verifier, *, scopes=None):
+    scopes = requested_scopes(scopes, redirect_uri)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     params = dict(client_id=client_id, redirect_uri=redirect_uri, resource=RESOURCE,
-                  response_type="code", scope=SCOPE, state=state,
+                  response_type="code", scope=" ".join(scopes), state=state,
                   code_challenge=challenge, code_challenge_method="S256")
     return "https://" + ISSUER + "/oauth/authorize?" + urlencode(params)
 
 
-def exchange_code(client_id, redirect_uri, code, verifier):
+def exchange_code(client_id, redirect_uri, code, verifier, *, scopes=None):
+    allowed = requested_scopes(scopes, redirect_uri)
     body = urlencode(dict(grant_type="authorization_code", client_id=client_id,
                           redirect_uri=redirect_uri, code=code, code_verifier=verifier, resource=RESOURCE))
     with closing(http.client.HTTPSConnection(ISSUER, timeout=15)) as connection:
@@ -76,7 +100,11 @@ def exchange_code(client_id, redirect_uri, code, verifier):
     token = data.get("access_token")
     if not isinstance(token, str) or not 1 <= len(token) <= 8192 or not token.isascii():
         raise DiscoveryError("Invalid access token.")
-    if "scope" in data and (not isinstance(data["scope"], str) or set(data["scope"].split()) != {SCOPE}):
+    scope = data.get("scope", SCOPE if allowed == (SCOPE,) else None)
+    if not isinstance(scope, str):
+        raise DiscoveryError("Provider did not report the authorized scopes.")
+    granted = set(scope.split())
+    if SCOPE not in granted or not granted.issubset(allowed):
         raise DiscoveryError("Provider returned an unexpected authorization scope.")
     return data
 
@@ -97,10 +125,15 @@ def read_callback(query, state):
     return None
 
 
-def authorize_local(client_id, port, open_browser=None, *, compose_callback=False):
+def authorize_local(client_id, port, open_browser=None, *, compose_callback=False, scopes=None):
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     host = f"127.0.0.1:{port}"
     redirect_uri = f"http://{host}/callback"
+    scope_request = requested_scopes(scopes, redirect_uri)
+    expanded = len(scope_request) > 1
+    if expanded and not compose_callback:
+        raise DiscoveryError("Expanded authorization is available in the local Compose connector.")
+    scope_options = {"scopes": scope_request} if expanded else {}
     code = None
     error = None
 
@@ -131,9 +164,12 @@ def authorize_local(client_id, port, open_browser=None, *, compose_callback=Fals
 
     with HTTPServer(("0.0.0.0" if compose_callback else "127.0.0.1", port), Callback) as server:
         server.timeout = 1
-        url = make_authorization(client_id, redirect_uri, state, verifier)
+        url = make_authorization(client_id, redirect_uri, state, verifier, **scope_options)
         if open_browser is None or not open_browser(url):
-            print("Open this read-only consent link in a browser on this computer:", file=sys.stderr)
+            if expanded:
+                print("Open this consent link on this Mac and review the requested permissions:", file=sys.stderr)
+            else:
+                print("Open this read-only consent link in a browser on this computer:", file=sys.stderr)
             print(url, file=sys.stderr, flush=True)
         deadline = time.monotonic() + 300
         while not code and not error and time.monotonic() < deadline:
@@ -142,7 +178,7 @@ def authorize_local(client_id, port, open_browser=None, *, compose_callback=Fals
         raise error
     if not code:
         raise DiscoveryError("Authorization expired.")
-    return exchange_code(client_id, redirect_uri, code, verifier)
+    return exchange_code(client_id, redirect_uri, code, verifier, **scope_options)
 
 
 def run_local(client_id, port):

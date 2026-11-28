@@ -4,7 +4,6 @@ import re
 import secrets
 import time
 from http.cookies import CookieError, SimpleCookie
-from urllib.parse import urlsplit
 
 
 class RequestError(Exception):
@@ -27,18 +26,8 @@ def cookie_value(header, name):
     return jar[name].value if name in jar else ""
 
 
-def public_host(url):
-    parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query
-            or parsed.fragment or parsed.username is not None or parsed.password is not None
-            or not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?", parsed.netloc)):
-        raise ValueError("BANK_PUBLIC_URL must be an exact HTTPS origin")
-    return parsed.netloc
-
-
-class HostedAccess:
-    hosted = True
-    cookie_name = "__Host-bank_owner"
+class ComposeAccess:
+    cookie_name = "bank_local_owner"
     session_seconds = 1800
 
     def __init__(self, owner_secret, service_token, clock=time.time):

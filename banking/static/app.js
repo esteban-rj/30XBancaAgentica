@@ -152,7 +152,6 @@ async function start() {
 
 async function openWallet(session) {
   csrf = session.csrf;
-  byId("belo").hidden = !session.belo;
   byId("owner-login").hidden = true;
   await refresh();
   byId("desk").hidden = false;
@@ -172,27 +171,4 @@ byId("owner-login").addEventListener("submit", event => {
 start().catch(error => message(error.message));
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("login")) start().catch(error => message(error.message));
-});
-
-
-byId("belo-connect").onclick = event => pending(event.currentTarget, async () => {
-  const result = await api("/api/belo/connect", {});
-  location.assign(result.authorization_url);
-});
-byId("belo-list").onclick = event => pending(event.currentTarget, async () => {
-  const view = byId("belo-tools");
-  view.replaceChildren();
-  const result = await api("/api/belo/capabilities", {});
-  for (const tool of result.tools) view.append(element("li", tool));
-  message(result.tools.length + " available provider tools.");
-});
-
-byId("belo-balance").addEventListener("submit", event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  pending(form.querySelector("button"), async () => {
-    await api("/api/belo/balance-check", {tool: form.elements.tool.value});
-    form.reset();
-    message("belo confirmed read access to your balances.");
-  });
 });

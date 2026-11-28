@@ -7,7 +7,7 @@
 | Status | Scope |
 | --- | --- |
 | 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac pairs the WhatsApp phone, interprets text and voice with Hermes, and delivers live belo balances. |
-| 🟠 PENDING | Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
+| 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
 
 ## Run the demo
 
@@ -31,15 +31,16 @@ flowchart TB
         hermes <-->|"Confirmed obligations and optional usage counts"| memory[("SQLite · personal memory")]
         gw -->|"Service credential"| pay["Payments and owner UI"]
         pay --> ledger[("SQLite · synthetic wallet and receipts")]
+        pay --> decisions[("SQLite · belo approval decisions")]
         gw --> binding[("SQLite · phone binding and deliveries")]
-        con["belo connector"] -->|"Scoped grant in memory via private socket"| hermes
+        hermes <-->|"Scoped reads and quote requests over private socket"| con["belo connector"]
+        pay -->|"Owner-approved decision over separate private socket"| con
     end
     meta -->|"Verify callback or deliver signed event"| tunnel
     gw -->|"Reply via Graph API"| meta
     owner -->|"Loopback owner sign-in"| pay
     owner -->|"Loopback OAuth callback"| con
-    con -->|"Loopback OAuth with PKCE"| belo["belo OAuth and MCP"]
-    hermes <-->|"Discover and call authorized read tools"| belo
+    con <-->|"OAuth with PKCE and authenticated MCP calls"| belo["belo OAuth and MCP"]
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
         hermes <-->|"Interpret the message, select a tool and choose assets"| model["OpenAI · GPT-6.1 Terra"]
 ```
@@ -51,7 +52,7 @@ flowchart TB
 | Wallet | The payments service owns reservations, approvals, budget rules and synthetic settlement. The gateway can read the demo state and propose a payment. |
 | WhatsApp and voice | The gateway checks the phone binding before it downloads a voice note. A personal balance is delivered as text. Spoken payment requests require written details. |
 | Hermes | Hermes loads the SOUL and offers Terra the tools available for the paired user. Terra writes the reply. Hermes inserts verified balance values on the Mac. User messages, transcripts and relevant obligation details can reach OpenAI. |
-| belo | OAuth begins in the Mac browser. The connector receives a loopback callback. Hermes uses the grant in process memory to discover and call the read-only balance tool over HTTPS. The gateway and model never receive the bearer token. |
+| belo | OAuth returns to Mac loopback. In an expanded session, the connector keeps the grant in memory and maps the granted scopes to validated account reads and quotes for Hermes. The separate loopback owner UI checks the current phone binding, safeguards the reviewed quote and submits approved movements. |
 
 ### Local storage
 
@@ -61,14 +62,6 @@ flowchart TB
 | --- | --- |
 | SQLite | One host and one writer at a time per database suit the demo's wallet and paired phone. The existing Python adapters open the files directly. [SQLite deployment guidance](https://www.sqlite.org/whentouse.html) |
 | PostgreSQL | Revisit if several workers or hosts need concurrent writes to the same ledger. PostgreSQL provides a shared server with transaction isolation and row-level locking. [PostgreSQL concurrency control](https://www.postgresql.org/docs/current/mvcc-intro.html) |
-
-### Legacy AWS development environment
-
-The Mac uses its own SQLite ledger and phone binding. The test WhatsApp Business Account (WABA) directs this app's messages to the Mac with a per-account callback override. The app-level default and any other subscriptions require separate review. [Callback settings and rollback](docs/whatsapp.md#switch-the-meta-callback)
-
-🟠 PENDING · Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
-
-The legacy configuration and workflows are available at revision `e93c179` for operators maintaining the previous deployment. [AWS infrastructure and IAM template](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/infra) · [GitHub Actions workflows](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/.github/workflows)
 
 ## Use case flows
 
@@ -82,7 +75,7 @@ sequenceDiagram
     participant G as Python gateway
     participant H as BELOCITO on Hermes
     participant T as OpenAI Terra
-    participant B as belo MCP
+    participant C as Local belo connector
     participant M as Local memory
     participant P as Demo payments service
     W->>G: Signed text or voice message
@@ -92,16 +85,16 @@ sequenceDiagram
     G->>H: Text and private turn scope
     H->>H: Load recent exchanges for this pairing and account session
     opt Linked account with a current grant
-        H->>B: Initialize and discover authorized tools
-        B-->>H: Read-only capability catalog
+        H->>C: Discover available capabilities
+        C-->>H: Validated catalog for this grant
     end
     H->>T: SOUL, recent context, current request and scoped tools
     alt Identity or general help
         T-->>H: Compose a conversational answer
     else Real balance
         T-->>H: Select balance tool and requested assets or full portfolio
-        H->>B: Call the authenticated balance tool
-        B-->>H: Authoritative amounts
+        H->>C: Call the authenticated balance tool
+        C-->>H: Authoritative amounts from belo
         H->>T: Result status and display marker
         T-->>H: Compose the answer around the marker
         H->>H: Insert exact reported amount
@@ -143,6 +136,33 @@ sequenceDiagram
 
 Authorize `account:read` on the Mac and send the connector's pairing command from the linked phone. BELOCITO verifies the provider's tool catalog for that grant. Ask **“¿Cómo ando de ether y bitcoin?”** by text or voice. Terra resolves the names and requests those assets in one read. The Mac inserts the exact values returned by belo into the reply. An unreported asset is identified separately from a reported zero. [Mac setup and verification](docs/belo-local.md)
 
+### Use the expanded belo grant
+
+Run the local connector with `--expanded` to request the ten supported scopes. Depending on the grant and live MCP catalog, the paired phone can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and indicative prices, and transfer networks. Ask for a transfer, swap or Pix quote with complete terms. The connector checks the provider's quote and shows the result with a loopback review link. [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
+
+```mermaid
+sequenceDiagram
+    participant W as Paired WhatsApp
+    participant H as BELOCITO on Hermes
+    participant C as Local connector
+    participant B as belo MCP
+    participant O as Mac owner UI
+    W->>H: Request a quote by text or voice
+    H->>C: Validate and request a preview
+    C->>B: Preview the exact operation
+    B-->>C: Terms, expiry and transaction ID
+    C-->>W: Quote and local review link via gateway
+    O->>C: Load the quote for the current binding
+    alt Owner signs in, reviews and approves before expiry
+        O->>O: Record the one-shot decision in SQLite
+        O->>C: Submit the approval through the private socket
+        C->>B: Confirm the original transaction once
+        B-->>O: Status or separate approval in belo
+    else Owner rejects or quote expires
+        O->>O: Close the review
+    end
+```
+
 ### Remember obligations and plan
 
 Try **“Recuerda mi arriendo de COP 800000 cada mes”**, then **“¿Qué me recomiendas para mis próximas obligaciones?”**. BELOCITO can read the facts you saved, explain which payments to prepare for and identify missing dates. To inspect or erase them, ask **“¿Qué obligaciones guardaste?”** or **“Borra mi memoria”**. Usage learning is optional. Ask **“Activa el aprendizaje de mis patrones de uso”** to enable aggregate counts, then **“¿Qué patrones de uso observas?”**. Observed queries and user-declared obligations are separate from bank transaction history. The direct balance permission does not supply a statement of past spending.
@@ -159,7 +179,7 @@ Send **“Olvida esta conversación”** to clear the window. Obligations you ex
 
 ### Shared flow — identity and approval
 
-🟢 DONE · Local owner sign-in, account binding, reservations, approval, rejection, expiry and synthetic reconciliation. 🟠 PENDING · Live payment quotes and settlement. Live quotes expire after 15 minutes. The user reviews the total, destination and fee and enters the email code on belo's approval page.
+🟢 DONE · Local owner sign-in, account binding, reservations, approval, rejection, expiry and synthetic reconciliation. 🟠 PENDING · Verify a live movement with the holder present. The owner reviews belo's exact quote and expiry, approves on the Mac and completes any additional confirmation requested by belo.
 
 ```mermaid
 flowchart LR
@@ -267,6 +287,9 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-27 | Select multiple assets by name in text and a different asset in a follow-up voice note through the authorized balance tool of a synthetic account | 🟢 DONE |
 | IT-28 | Prepare a written demo proposal in ordinary language, recover it after a delivery retry and require owner approval before settlement | 🟢 DONE |
 | IT-29 | Prepare a monthly obligation, interpret natural decisions by text or voice, and preserve the draft when the reply changes its terms | 🟢 DONE |
+| IT-30 | Discover granted belo capabilities and isolate the chat socket from the owner confirmation socket | 🟢 DONE |
+| IT-31 | Review a synthetic belo quote, require authenticated owner approval and reconcile the original ID after an uncertain result | 🟢 DONE |
+| IT-32 | Verify a live belo transfer, swap or Pix settlement after explicit owner approval | 🟠 PENDING |
 
 ## Fixes
 
@@ -286,5 +309,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Share recent context across text and voice for the same linked session and fetch fresh balances on follow-up. |
 | 🟢 DONE | Let Terra select account reads and the requested assets from ordinary WhatsApp messages. Keep OAuth grants, validated proposal terms and payment approval in their respective services. |
 | 🟢 DONE | Show an obligation draft and recognize ordinary confirmations and refusals by text or voice. |
+| 🟢 DONE | Expose authorized belo reads and previews while routing all live debit confirmations through the local owner approval page. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

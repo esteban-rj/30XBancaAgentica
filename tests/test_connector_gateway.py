@@ -38,7 +38,7 @@ class ConnectorTests(unittest.TestCase):
         self.wa = Mock()
         self.hermes = Mock()
         self.speaker = Mock()
-        self.channel = Channel(self.ledger, self.bank, self.wa, self.hermes, "https://example.org",
+        self.channel = Channel(self.ledger, self.bank, self.wa, "https://example.org", transcriber=self.hermes,
                                speaker=self.speaker, connector=self.relay)
         self.bearer = secrets.token_urlsafe(32)
         self.digest = pairing_digest(SENDER, self.bearer)
@@ -117,7 +117,6 @@ class ConnectorTests(unittest.TestCase):
         request.result(timeout=2)
         self.wa.send.assert_called_with(SENDER, "Saldo de tu cuenta de belo:\nUSD 123.45")
         self.speaker.synthesize.assert_not_called()
-        self.hermes.classify.assert_not_called()
         self.assertEqual(self.bank.mock_calls, [])
         self.wa.send.reset_mock()
         self.channel.handle(voice)
@@ -146,7 +145,6 @@ class ConnectorTests(unittest.TestCase):
                     self.assertNotIn(other, reply)
                 self.wa.send_voice.assert_not_called()
         self.hermes.transcribe.assert_called_once()
-        self.hermes.classify.assert_not_called()
         self.speaker.synthesize.assert_not_called()
         self.assertEqual(self.bank.mock_calls, [])
 
@@ -198,7 +196,6 @@ class ConnectorTests(unittest.TestCase):
 
     def test_unconnected_and_ambiguous_btc_queries_never_disclose_a_balance(self):
         self.pair()
-        self.hermes.classify.return_value = "balance"
         with patch.object(self.relay, "read") as read:
             self.wa.send.reset_mock()
             self.text("saldo BTC", "unconnected-btc")

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
 from .demo_tools import DemoReadWindow
-from .intent import REFERENCE, prepare_message, validate_intent
+from .intent import BELO_PRIVATE_REFERENCE, REFERENCE, prepare_message, validate_intent
 from .store import Ledger, SENDER
 
 PAYEE = r"([^\W\d_](?:[^\W\d_]|[ &'’-]){0,63}?)"
@@ -26,6 +26,8 @@ LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CO
 PAIRING_PROMPT = "Pide un código de vinculación al titular y envía «vincula CÓDIGO». / " + LINK
 PROPOSAL_MARKER = "\0belocito-proposal."
 MODEL_LINK = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b|/approve/)")
+BELO_OWNER_LINK = re.compile(r"^http://127\.0\.0\.1:8080/belo/approve/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$", re.M)
+EXPLICIT_LINK = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|/approve/)")
 LIVE_BALANCE_ES = "\0belo.balance.es"
 LIVE_BALANCE_EN = "\0belo.balance.en"
 LIVE_BTC_ES = "\0belo.balance.btc.es"
@@ -94,14 +96,11 @@ def agent_delivery_marker(profile, event):
 
 
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None, interpreter=None, agent=None):
+    def __init__(self, ledger, bank, whatsapp, public_url, transcriber=None, speaker=None, connector=None, interpreter=None, agent=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
-        self.hermes = hermes
         self.transcriber = transcriber
-        if transcriber is None and hasattr(hermes, "transcribe"):
-            self.transcriber = hermes
         self.speaker = speaker
         self.connector = connector if connector is not None else BalanceConnector()
         self.interpreter = interpreter
@@ -241,7 +240,9 @@ class Channel:
                 state.bind_connector(connect[1])
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
-        safe_text, private_reference = prepare_message(content, allow_private_reference=self.agent is not None)
+        owns_belo = self.agent is not None and bool(state.binding.get("belo_connector"))
+        safe_text, private_reference = prepare_message(content, allow_private_reference=self.agent is not None,
+                                                       allow_belo_reference=owns_belo)
         if safe_text is None:
             return PROTECTED
         if self.agent is not None:
@@ -257,14 +258,19 @@ class Channel:
                 context = {"session": session}
                 if retry:
                     context["retry"] = True
+                if owns_belo and private_reference and BELO_PRIVATE_REFERENCE.fullmatch(private_reference):
+                    context["private_reference"] = private_reference
                 answer = self.agent.respond(safe_text, binding, profile, turn, **context)
             if scope.proposal:
                 return PROPOSAL_MARKER + json.dumps({**scope.proposal, "event": agent_delivery_marker(profile, event)})
             if scope.payment_status:
                 return AgentReply("Para preparar una propuesta de prueba, escribe el beneficiario, la moneda y el importe exacto. "
                                   "/ To prepare a demo proposal, write the payee, currency and exact amount.")
-            if answer and MODEL_LINK.search(answer):
-                answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
+            if answer:
+                without_owner_link, links = BELO_OWNER_LINK.subn("", answer)
+                check_links = EXPLICIT_LINK if links == 1 else MODEL_LINK
+                if check_links.search(without_owner_link) or links > 1:
+                    answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
             return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
                                          "/ BELOCITO is unavailable. Please try again."))
         spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
@@ -313,16 +319,6 @@ class Channel:
         if bitcoin == "ambiguous":
             return ("Para consultar solo BTC, escribe «saldo en BTC»." if spanish else
                     "To check BTC only, send “BTC balance”.")
-        if self.hermes:
-            intent = self.hermes.classify(content)
-            if intent == "balance":
-                state.check()
-                if state.binding.get("belo_connector"):
-                    return ("Escribe «saldo» para consultar tu cuenta de belo." if spanish else
-                            "Send “balance” to check your belo account.")
-                return self.balance(spanish)
-            if intent == "payment":
-                return clarification
         return HELP_ES if spanish else HELP
 
     def semantic_reply(self, state, text, private_reference, spanish):

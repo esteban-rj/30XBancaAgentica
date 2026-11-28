@@ -39,6 +39,40 @@ class PublicClientTest(unittest.TestCase):
         with self.response({}, 302), self.assertRaises(oauth.DiscoveryError):
             oauth.exchange_code("client", self.redirect, "code", "verifier")
 
+    def test_expanded_authorization_requests_the_verified_scopes_on_loopback(self):
+        url = oauth.make_authorization("client", self.redirect, "binding", "verifier", scopes=oauth.EXPANDED_SCOPES)
+        fields = parse_qs(urlsplit(url).query)
+        self.assertEqual(fields["scope"][0].split(), list(oauth.EXPANDED_SCOPES))
+        self.assertEqual(fields["redirect_uri"], [self.redirect])
+        self.assertEqual(fields["code_challenge_method"], ["S256"])
+        for remote in ("https://demo.example/belo/callback", "http://localhost:8765/callback",
+                       "http://127.0.0.1:8765/callback?destination=remote"):
+            with self.subTest(remote=remote), self.assertRaises(oauth.DiscoveryError):
+                oauth.make_authorization("client", remote, "binding", "verifier", scopes=oauth.EXPANDED_SCOPES)
+        with patch.object(oauth, "HTTPServer") as server, self.assertRaises(oauth.DiscoveryError):
+            oauth.authorize_local("client", 8765, scopes=oauth.EXPANDED_SCOPES)
+        server.assert_not_called()
+
+    def test_expanded_token_requires_explicit_supported_scopes_and_keeps_the_granted_subset(self):
+        token = {"token_type": "Bearer", "access_token": "synthetic-belo-grant"}
+        subset = {**token, "scope": "transactions:read account:read"}
+        with self.response(subset):
+            result = oauth.exchange_code("client", self.redirect, "code", "verifier", scopes=oauth.EXPANDED_SCOPES)
+        self.assertEqual(result, subset)
+        for payload in (token, {**token, "scope": ""}, {**token, "scope": "transactions:read"},
+                        {**token, "scope": "account:read cards:write"}, {**token, "scope": ["account:read"]}):
+            with self.subTest(payload=payload), self.response(payload), self.assertRaises(oauth.DiscoveryError):
+                oauth.exchange_code("client", self.redirect, "code", "verifier", scopes=oauth.EXPANDED_SCOPES)
+        with self.response(token):
+            self.assertEqual(oauth.exchange_code("client", self.redirect, "code", "verifier"), token)
+
+    def test_scope_request_rejects_unverified_privileges_and_missing_base_scope(self):
+        for scopes in (("transactions:read",), ("account:read", "cards:write"), ("account:read", "account:read")):
+            with self.subTest(scopes=scopes), patch.object(oauth.http.client, "HTTPSConnection") as connection:
+                with self.assertRaises(oauth.DiscoveryError):
+                    oauth.exchange_code("client", self.redirect, "code", "verifier", scopes=scopes)
+                connection.assert_not_called()
+
     def test_registration_returns_public_id_only_for_exact_redirect(self):
         result = dict(client_id="sample", redirect_uris=[self.redirect])
         with self.response(result, 201):

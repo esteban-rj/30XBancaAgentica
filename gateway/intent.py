@@ -22,6 +22,11 @@ SECRET = re.compile(
 OPAQUE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")
 STATUS_CONTEXT = re.compile(r"\b(?:estado|operaci[oó]n|referencia|transferencia|movimiento|status|operation|reference|transfer)\b", re.I)
 REFERENCE_ALIAS = "provided-operation-reference"
+BELO_PRIVATE_REFERENCE = re.compile(
+    r"(?:[a-fA-F0-9]{24}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+    r"|0x[a-fA-F0-9]{40}|(?:bc1|lnbc)[a-z0-9]{20,200}|[1-9A-HJ-NP-Za-km-z]{26,44}"
+    r"|000201[0-9A-Za-z_-]{12,400})"
+)
 NEGATION = re.compile(
     r"\b(?:(?:no|nunca) (?:me )?(?:muestres|digas|consultes|revises|(?:quiero|deseo) (?:ver|saber|consultar|mi saldo))"
     r"|(?:never|don['’]t|do not|not to) (?:show|tell|check|read|share|ask|list|want (?:my balance|to see)))\b", re.I)
@@ -30,17 +35,21 @@ EXCHANGE_OR_TRANSFER = re.compile(
     r"transfi[ée]r\w*|transfer\w*|paga|pagar|pay|buy|sell|compra|vende)\b", re.I)
 
 
-def prepare_message(text, *, allow_private_reference=False):
+def prepare_message(text, *, allow_private_reference=False, allow_belo_reference=False):
     if CONTROL.search(text) or SECRET.search(text) or re.fullmatch(r"\s*\d[\d -]{2,10}\d\s*", text):
         return None, None
     opaque = [token for token in OPAQUE.findall(text)
               if re.search(r"[0-9_-]", token) or token == text.strip() or
+              (allow_belo_reference and BELO_PRIVATE_REFERENCE.fullmatch(token)) or
               (allow_private_reference and re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", token)) or
               (len(token) in (32, 43, 64) and len(re.findall(r"(?<=[a-z])[A-Z]", token)) >= 5)]
     if not opaque:
         return text, None
-    if (len(opaque) != 1 or not re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", opaque[0]) or
-            not (allow_private_reference or STATUS_CONTEXT.search(text)) or REFERENCE_ALIAS in text):
+    if len(opaque) != 1 or REFERENCE_ALIAS in text:
+        return None, None
+    provider_reference = allow_belo_reference and BELO_PRIVATE_REFERENCE.fullmatch(opaque[0])
+    demo_reference = (allow_private_reference or STATUS_CONTEXT.search(text)) and re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", opaque[0])
+    if not (provider_reference or demo_reference):
         return None, None
     return text.replace(opaque[0], REFERENCE_ALIAS), opaque[0]
 

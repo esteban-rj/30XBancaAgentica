@@ -21,7 +21,6 @@ class OpenAITranscriptionTests(unittest.TestCase):
             "GATEWAY_STT_PROVIDER": "openai",
             "HERMES_PYTHON": sys.executable,
             "HERMES_SOURCE_ROOT": str(self.root),
-            "HERMES_BEDROCK_MODEL": "synthetic-classifier",
             "OPENAI_TRANSCRIPTION_API_KEY": "synthetic-transcription",
             "OPENAI_API_KEY": "unrelated-general",
             "OPENAI_BASE_URL": "https://wrong.invalid",
@@ -55,8 +54,6 @@ class OpenAITranscriptionTests(unittest.TestCase):
                 self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
                 self.assertNotIn("synthetic-transcription", str(args) + kwargs["input"])
                 self.assertFalse(Path(json.loads(kwargs["input"])["file"]).exists())
-                channel.hermes.classify("balance")
-                self.assertNotIn("OPENAI_TRANSCRIPTION_API_KEY", run.call_args.kwargs["env"])
             channel.bank.transport = Mock()
             channel.bank.state()
             channel.bank.transport.assert_called_once_with("http://bank.invalid/api/state", "synthetic-bank")
