@@ -6,8 +6,8 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac receives WhatsApp messages, pairs the phone and delivers live belo balances in response to text requests. |
-| 🟠 PENDING | Confirm the live balance reply to a voice request. Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac receives WhatsApp messages, pairs the phone and delivers live belo balances for text and spoken BTC requests. |
+| 🟠 PENDING | Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
 
 ## Run the demo
 
@@ -60,7 +60,7 @@ flowchart TB
 
 The Mac uses its own SQLite ledger and phone binding. The test WhatsApp Business Account (WABA) directs this app's messages to the Mac with a per-account callback override. The app-level default and any other subscriptions require separate review. [Callback settings and rollback](docs/whatsapp.md#switch-the-meta-callback)
 
-🟠 PENDING · Confirm the live balance reply to a voice request from the paired phone. Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
+🟠 PENDING · Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
 
 The legacy configuration and workflows are available at revision `e93c179` for operators maintaining the previous deployment. [AWS infrastructure and IAM template](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/infra) · [GitHub Actions workflows](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/.github/workflows)
 
@@ -202,6 +202,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-15 | Authorize belo on the Mac, opt in from the paired WhatsApp number and compare the reply to the same account in belo | 🟠 PENDING |
 | IT-16 | Verify the Meta phone credential and app-secret proof, receive an unpaired sender through the test WABA override and deliver the pairing prompt | 🟢 DONE |
 | IT-17 | Transcribe a synthetic Spanish balance request with OpenAI from the local gateway | 🟢 DONE |
+| IT-18 | Recognize a spoken BTC balance request, read the linked belo account and deliver the BTC-only reply to the paired phone | 🟢 DONE |
 
 ## Fixes
 
@@ -212,7 +213,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Use a shared operation reference for repeated proposals and receipts. |
 | 🟢 DONE | Serve Meta's HTTPS verification challenge through the Mac's webhook-only tunnel. |
 | 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
-| 🟠 PENDING | Verify the Mac webhook cutover with a new voice note and a reply to the paired phone. |
+| 🟢 DONE | Deliver the live BTC balance to the paired phone after a spoken WhatsApp request. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 
