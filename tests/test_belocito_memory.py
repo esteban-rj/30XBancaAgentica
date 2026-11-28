@@ -1,13 +1,19 @@
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from gateway.belocito import respond
 from gateway.belocito_memory import FinancialMemory, allowed_memory_writes
+from gateway.conversation import RecentConversation
+from tests.test_belocito_agent import tool_owner, tool_stream
+from tests.test_hermes_intent_service import Stream, chunk
 
 
 def key(label):
@@ -27,6 +33,31 @@ class FinancialMemoryTests(unittest.TestCase):
 
     def save(self, turn="bill", owner="alice"):
         return self.session(turn, self.statement, owner).call("save_obligation", self.bill)
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic"})
+    def test_a_memory_permission_does_not_suppress_history_or_select_the_tool(self):
+        history = RecentConversation()
+        profile, session = key("alice"), key("pairing")
+        first = "Estoy comparando Cedro y Olivo."
+        with history.turn(profile, session, key("plans")) as previous:
+            previous.remember(first, "Entendido.")
+        followup = "Recuerda el segundo plan y compáralo con mis obligaciones"
+        memory = self.session("followup", followup)
+        self.assertIn("save_obligation", memory.writes)
+
+        def model(**request):
+            messages = request["messages"]
+            if messages[-1]["role"] == "user":
+                self.assertEqual([m["content"] for m in messages[1:]], [first, "Entendido.", followup])
+                return tool_stream("list_obligations", {})
+            self.assertEqual(json.loads(messages[-1]["content"]), {"obligations": []})
+            return Stream(chunk("Olivo tampoco figura en tu lista.", "stop"))
+
+        reply = respond(followup, "", profile, key("followup"), session=session, history=history,
+                        call=model, memory=memory, belo=tool_owner(), demo=tool_owner())
+        self.assertEqual(reply, "Olivo tampoco figura en tu lista.")
+        with self.assertRaises(ValueError):
+            memory.call("save_obligation", self.bill)
 
     def test_only_explicit_directions_expose_a_scoped_mutation(self):
         memory = self.session("read")

@@ -30,16 +30,17 @@ EXCHANGE_OR_TRANSFER = re.compile(
     r"transfi[ée]r\w*|transfer\w*|paga|pagar|pay|buy|sell|compra|vende)\b", re.I)
 
 
-def prepare_message(text):
+def prepare_message(text, *, allow_private_reference=False):
     if CONTROL.search(text) or SECRET.search(text) or re.fullmatch(r"\s*\d[\d -]{2,10}\d\s*", text):
         return None, None
     opaque = [token for token in OPAQUE.findall(text)
               if re.search(r"[0-9_-]", token) or token == text.strip() or
+              (allow_private_reference and re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", token)) or
               (len(token) in (32, 43, 64) and len(re.findall(r"(?<=[a-z])[A-Z]", token)) >= 5)]
     if not opaque:
         return text, None
     if (len(opaque) != 1 or not re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", opaque[0]) or
-            not STATUS_CONTEXT.search(text) or REFERENCE_ALIAS in text):
+            not (allow_private_reference or STATUS_CONTEXT.search(text)) or REFERENCE_ALIAS in text):
         return None, None
     return text.replace(opaque[0], REFERENCE_ALIAS), opaque[0]
 
