@@ -107,10 +107,19 @@ sequenceDiagram
         H->>H: Insert exact reported amount
     else Obligations and planning
         T-->>H: Select relevant memory tool
-        H->>M: Read saved facts or apply explicitly requested change
-        M-->>H: Profile-scoped result
-        H->>T: Relevant facts for the plan
-        T-->>H: Explain next steps
+        alt Save request needs confirmation
+            H-->>G: Preview validated terms and one-time confirmation code
+            G-->>W: Show the draft
+            W->>G: Confirm the draft with its code
+            G->>H: Confirmation from the same paired session
+            H->>M: Save the confirmed obligation
+            M-->>H: Saved record
+        else Read or apply an explicit change
+            H->>M: Read saved facts or apply the authorized change
+            M-->>H: Profile-scoped result
+            H->>T: Relevant tool results
+            T-->>H: Explain next steps
+        end
     else Written demo payment request
         T-->>H: Prepare a proposal with the stated details
         H->>G: Submit draft for the current paired message
@@ -131,6 +140,8 @@ Authorize `account:read` on the Mac and send the connector's pairing command fro
 ### Remember obligations and plan
 
 Try **“Recuerda mi arriendo de COP 800000 cada mes”**, then **“¿Qué me recomiendas para mis próximas obligaciones?”**. BELOCITO can read the facts you saved, explain which payments to prepare for and identify missing dates. To inspect or erase them, ask **“¿Qué obligaciones guardaste?”** or **“Borra mi memoria”**. Usage learning is optional. Ask **“Activa el aprendizaje de mis patrones de uso”** to enable aggregate counts, then **“¿Qué patrones de uso observas?”**. Observed queries and user-declared obligations are separate from bank transaction history. The direct balance permission does not supply a statement of past spending.
+
+For a request such as **“¿Me puedes registrar mi factura de energía por COP 72000 cada mes?”**, review the draft BELOCITO shows and send the confirmation command from the same chat. The draft expires after 30 minutes or when Hermes restarts. Send **“Olvida esta conversación”** to discard it. Confirmed obligations are saved in local SQLite.
 
 ### Follow up in the same chat
 
@@ -249,6 +260,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-26 | Resolve a reference from a text message in a subsequent voice note and clear the recent conversation on request | 🟢 DONE |
 | IT-27 | Select multiple assets by name in text and a different asset in a follow-up voice note through the authorized balance tool of a synthetic account | 🟢 DONE |
 | IT-28 | Prepare a written demo proposal in ordinary language, recover it after a delivery retry and require owner approval before settlement | 🟢 DONE |
+| IT-29 | Prepare a monthly obligation phrased as a question and save it once after confirmation from the same paired session | 🟢 DONE |
 
 ## Fixes
 
@@ -267,5 +279,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 | 🟢 DONE | Share recent context across text and voice for the same linked session and fetch fresh balances on follow-up. |
 | 🟢 DONE | Let Terra select account reads and the requested assets from ordinary WhatsApp messages. Keep OAuth grants, validated proposal terms and payment approval in their respective services. |
+| 🟢 DONE | Prepare a reviewable obligation draft when a natural-language request needs explicit confirmation. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

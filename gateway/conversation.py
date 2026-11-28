@@ -34,12 +34,22 @@ class Exchange:
     topic: str | None
 
 
+@dataclass(frozen=True, repr=False)
+class ObligationDraft:
+    at: float
+    marker: bytes
+    code: str
+    terms: dict
+    language: str
+
+
 @dataclass
 class Scope:
     exchanges: deque = field(default_factory=lambda: deque(maxlen=6))
     issued: int = 0
     completed: int = 0
     previous: bytes | None = None
+    obligation: ObligationDraft | None = None
 
 
 class ConversationTurn:
@@ -99,9 +109,34 @@ class ConversationTurn:
             if not self._available() or self._cleared:
                 return False
             self._scope.exchanges.clear()
+            self._scope.obligation = None
             self._cleared = True
             self._owner._condition.notify_all()
             return True
+
+    def stage_obligation(self, code, terms, language):
+        with self._owner._condition:
+            if not self._available() or self._cleared or self._now + self._owner._ttl <= self._owner._clock():
+                return None
+            draft = ObligationDraft(self._now, self._marker, code, terms.copy(), language)
+            self._scope.obligation = draft
+            self._owner._condition.notify_all()
+            return draft
+
+    def obligation_draft(self, code=None, *, consume=False):
+        with self._owner._condition:
+            self._owner._prune(self._owner._clock())
+            draft = self._scope.obligation
+            if not self._open or self._cleared or self._epoch != self._owner._epoch or draft is None:
+                return None
+            if code is None:
+                return draft if draft.marker == self._marker else None
+            if draft.code != code:
+                return None
+            if consume:
+                self._scope.obligation = None
+                self._owner._condition.notify_all()
+            return draft
 
 
 class RecentConversation:
@@ -126,7 +161,9 @@ class RecentConversation:
         for key, scope in list(self._scopes.items()):
             while scope.exchanges and scope.exchanges[0].at <= cutoff:
                 scope.exchanges.popleft()
-            if not scope.exchanges and scope.issued == scope.completed:
+            if scope.obligation and scope.obligation.at <= cutoff:
+                scope.obligation = None
+            if not scope.exchanges and scope.obligation is None and scope.issued == scope.completed:
                 del self._scopes[key]
 
     def _sweep(self):
@@ -135,6 +172,7 @@ class RecentConversation:
                 now = self._clock()
                 self._prune(now)
                 oldest = [scope.exchanges[0].at for scope in self._scopes.values() if scope.exchanges]
+                oldest.extend(scope.obligation.at for scope in self._scopes.values() if scope.obligation)
                 if self._seen:
                     oldest.append(next(iter(self._seen.values())))
                 if not oldest:
@@ -150,7 +188,9 @@ class RecentConversation:
                 oldest = next((k for k, state in self._scopes.items() if state.issued == state.completed), None)
                 if oldest is None:
                     raise RuntimeError("All conversation scopes are busy.")
-                self._scopes.pop(oldest).exchanges.clear()
+                evicted = self._scopes.pop(oldest)
+                evicted.exchanges.clear()
+                evicted.obligation = None
             self._scopes[key] = Scope()
         return self._scopes[key]
 
@@ -164,6 +204,7 @@ class RecentConversation:
             self._epoch += 1
             for scope in self._scopes.values():
                 scope.exchanges.clear()
+                scope.obligation = None
             self._seen.clear()
             self._suspended_until = now + self._ttl
             return False
