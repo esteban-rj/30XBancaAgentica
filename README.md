@@ -33,7 +33,7 @@ flowchart TB
         hermes <-->|"Scoped reads and quote requests over private socket"| con["belo connector"]
         pay -->|"Owner-approved decision over separate private socket"| con
     end
-    hermes -->|"Approved public reference lookup"| fx["Frankfurter · official daily rates"]
+    hermes -->|"Requested or accepted market lookup"| fx["Frankfurter · official daily rates"]
     phone -.->|"Optional chart viewed by the user"| tv["TradingView"]
     meta -->|"Verify callback or deliver signed event"| tunnel
     gw -->|"Reply via Graph API"| meta
@@ -196,13 +196,14 @@ flowchart LR
 
 🟠 PENDING · Automatic belopay collection links. For the manual flow, ask BELOCITO **how to create a belopay collection link**. It guides the owner to **belopay → Collect** in the mobile app. Enter the amount, currency and accepted methods, then share the link issued by belo. belopay documents a 24-hour lifetime. The personal connector catalog has no collection-link tool. [belopay collection guide](https://help.belo.app/en/articles/8441336-belopay-how-to-charge-your-customers-in-pesos-reais-or-cryptocurrencies)
 
-Ask **“¿Cómo cambió USD/COP este mes?”** or **“¿Cuál es la tasa de EUR/USD?”**. BELOCITO offers the source, pair and period first. After acceptance it can show dated central-bank reference rates for supported fiat pairs. For crypto it offers an official TradingView chart that the user opens. A belo swap quote requires a separate request. [Market data and supported sources](docs/market-data.md)
+Ask **“¿Cuál es la tasa de ARS/COP?”** or **“¿Cómo cambió USD/COP este mes?”**. BELOCITO answers a specific request directly with the published rate or change, observation dates and source. When BELOCITO suggests checking the market during an exchange discussion, it asks first. For crypto it offers an official TradingView chart that the user opens. A belo swap quote requires a separate request. [Market data and supported sources](docs/market-data.md)
 
 ```mermaid
 flowchart LR
-    A["Ask for a rate or historical change"] --> B["Confirm pair, source and period"]
+    A["User asks for a rate or historical change"] --> D{"Covered by daily rates?"}
+    S["BELOCITO suggests checking the market"] --> B["Ask whether to check"]
     B -->|Decline| C["End lookup"]
-    B -->|Accept| D{"Covered by daily rates?"}
+    B -->|Accept| D
     D -->|Yes| E["Show dated rate or change"]
     D -->|No| F["Open TradingView chart on the phone"]
 ```
@@ -253,7 +254,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-30 | Discover granted belo capabilities and isolate the chat socket from the owner confirmation socket | 🟢 DONE |
 | IT-31 | Review a synthetic belo quote, require authenticated owner approval and reconcile the original ID after an uncertain result | 🟢 DONE |
 | IT-32 | Verify a live belo transfer, swap or Pix settlement after explicit owner approval | 🟠 PENDING |
-| IT-33 | Offer a public market reference and require confirmation before fetching a daily rate or sharing a chart | 🟢 DONE |
+| IT-33 | Return a requested market reference directly and wait for confirmation when the agent suggests a lookup | 🟢 DONE |
 | IT-34 | Verify a new deposit and delivery against a real account after onboarding the updated connector | 🟠 PENDING |
 | IT-35 | Issue a live belopay collection link from an authorized merchant integration | 🟠 PENDING |
 | IT-36 | Poll opted-in deposits inside the signed WhatsApp service window with a synthetic provider and transport | 🟢 DONE |

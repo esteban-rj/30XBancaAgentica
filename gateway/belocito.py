@@ -16,7 +16,7 @@ from .belocito_memory import (FinancialMemory, MUTATIONS, OBLIGATION_DRAFT, SCHE
                               allowed_memory_writes, english_request, obligation)
 from .hermes_intent_service import distinct_fields
 from .intent import OPAQUE, REFERENCE_ALIAS, SECRET
-from .market import MARKET_OFFER, market_offer, market_reference
+from .market import MARKET_LOOKUP, MARKET_OFFER, checked_args, market_offer, market_reference
 from .income import income_command, income_followup, income_preference, next_income_prompt
 
 
@@ -73,7 +73,9 @@ Never take a chat reply as approval for a transfer, swap, Pix payment, or accept
 When an account tool is unavailable, explain how to connect or renew consent.
 For a greeting, ask only what the person needs. Give examples of capabilities only when explicitly asked.
 Use belopay_collection_help when the person asks for a payment link to receive money. Never invent a collection URL.
-Use offer_market_reference for a reference rate or market performance. Ask for the pair and period when ambiguous.
+When the current user requests a rate or historical performance, call get_market_reference and show the result
+in this reply. Resolve the pair from the message and recent context. Ask only for a missing currency or historical
+period. A plain exchange-rate request means current. Use offer_market_reference only for your own suggestion.
 For a general conversion request, first ask whether to inspect the current market reference, compare performance over
 a period, or proceed to a belo preview. Skip that question when the person explicitly requests the quote or skips research.
 When they ask specifically for a belo quote, use belo's preview with their exact terms. Never use market data to order a trade.
@@ -209,6 +211,7 @@ class TurnTools:
         self.unknown_tool = False
         self.draft = None
         self.market = None
+        self.requested_market = None
         self.guide = None
         self.allow_draft = allow_draft
         self.marker = "[[belo_" + secrets.token_hex(8) + "]]"
@@ -254,7 +257,7 @@ class TurnTools:
                     parameters = reference_parameters(parameters)
                 self.specs.append({"type": "function", "function": {"name": alias, "description": spec["description"],
                     "parameters": parameters}})
-        self.specs.append(COLLECTION_HELP)
+        self.specs.extend((COLLECTION_HELP, MARKET_LOOKUP))
         if allow_draft:
             self.specs.append(MARKET_OFFER)
             self.specs.append({"type": "function", "function": {"name": OBLIGATION_DRAFT["name"],
@@ -322,8 +325,11 @@ class TurnTools:
         if alias == COLLECTION_HELP["function"]["name"] and set(args) == {"language"} and args["language"] in ("es", "en"):
             self.guide = collection_help(args["language"])
             return {"status": "instructions_available"}
-        if alias == MARKET_OFFER["function"]["name"] and self.allow_draft:
+        if alias == MARKET_LOOKUP["function"]["name"] or alias == MARKET_OFFER["function"]["name"] and self.allow_draft:
             try:
+                if alias == MARKET_LOOKUP["function"]["name"]:
+                    self.requested_market = checked_args(args)
+                    return {"status": "requested"}
                 self.market = market_offer(args)
                 return {"status": "awaiting_confirmation"}
             except (ValueError, TypeError):
@@ -566,6 +572,15 @@ def decide_obligation(profile, session, turn, conversation, draft, choice, *, pa
     return "This draft is no longer available." if english else "Este borrador ya no está disponible."
 
 
+def show_market(terms, conversation):
+    reply = market_reference(terms)
+    if conversation is not None:
+        pair = terms["base"] + "/" + terms["quote"]
+        conversation.remember(f"I asked about {pair} ({terms['period']}).",
+                              "The market reference request was handled. Fetch fresh data for a follow-up.")
+    return reply
+
+
 def agent_turn(text, tools, call, key, deadline, conversation):
     soul = Path(__file__).with_name("SOUL.md").read_text(encoding="utf-8")
     context = "Local date in Bogotá: " + datetime.now(BOGOTA).date().isoformat()
@@ -587,6 +602,8 @@ def agent_turn(text, tools, call, key, deadline, conversation):
         result = tools.run(name, args)
         if tools.guide:
             return tools.guide
+        if tools.requested_market:
+            return show_market(tools.requested_market, conversation)
         if tools.market:
             terms, prompt = tools.market
             if conversation.stage_decision("market", terms, terms["language"]):
@@ -661,7 +678,7 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
                     if draft.kind == "market":
                         if choice == "accept":
                             conversation.discard_decision(draft)
-                            return market_reference(draft.terms)
+                            return show_market(draft.terms, conversation)
                         if choice == "decline":
                             conversation.discard_decision(draft)
                             return "Okay, we'll skip it." if draft.language == "en" else "Listo, omitimos la consulta."
@@ -697,7 +714,7 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
                               has_private_reference=private_reference is not None and REFERENCE_ALIAS in text)
             reply = agent_turn(text, tools, call, key, deadline, conversation)
             if (manages_income and binding and not conversation.duplicate and not tools.draft and not tools.market
-                    and not tools.account_proposal and not tools.guide and not tools.denied_change
+                    and not tools.requested_market and not tools.account_proposal and not tools.guide and not tools.denied_change
                     and "?" not in reply and len(reply) < 3800 and deadline - time.monotonic() > 11):
                 notice = next_income_prompt(memory, binding, session=session)
                 if notice:

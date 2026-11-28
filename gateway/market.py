@@ -21,6 +21,7 @@ LISTINGS = {
 CHART_URLS = {pair: CHART_HOME + "?" + urlencode({"symbol": listing}) for pair, listing in LISTINGS.items()}
 CHART_LINK = re.compile("^(" + "|".join(re.escape(url) for url in (*CHART_URLS.values(), CHART_HOME)) + ")$", re.M)
 ECB_CURRENCIES = frozenset("AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR".split())
+BCRA_CURRENCIES = frozenset("AUD AWG BOB BRL CAD CHF CLP CNH CNY COP CZK DKK EUR GBP HKD ILS INR JPY NIO NOK NZD PEN PYG RSD RUB SEK SGD TRY USD UYU VND XDR ZAR".split())
 PERIODS = {
     "current": ("último dato publicado", "latest published observation"),
     "1d": ("último día", "past day"), "7d": ("últimos 7 días", "past 7 days"),
@@ -30,12 +31,7 @@ PERIODS = {
 }
 DATE_RANGE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}"
 TICKER = r"[A-Z0-9]{2,12}"
-MARKET_OFFER = {"type": "function", "function": {
-    "name": "offer_market_reference",
-    "description": "Offer an informational rate or historical performance check for one explicit pair. "
-                   "It asks for consent. Clarify ambiguous currencies (including unspecified pesos), quote currency "
-                   "or requested historical period. Never use for balances, executable quotes or payment approvals.",
-    "parameters": {"type": "object", "properties": {
+MARKET_PARAMETERS = {"type": "object", "properties": {
         "base": {"type": "string", "pattern": "^" + TICKER + "$", "description": "Asset being priced."},
         "quote": {"type": "string", "pattern": "^" + TICKER + "$", "description": "Currency per one base unit."},
         "period": {"type": "string", "pattern": "^(" + "|".join(PERIODS) + "|" + DATE_RANGE + ")$",
@@ -44,7 +40,17 @@ MARKET_OFFER = {"type": "function", "function": {
         "source": {"type": "string", "enum": ["tradingview"],
                    "description": "Specify only when the person explicitly requests the TradingView chart or data."},
         "language": {"type": "string", "enum": ["es", "en"]}},
-        "required": ["base", "quote", "period", "language"], "additionalProperties": False}}}
+        "required": ["base", "quote", "period", "language"], "additionalProperties": False}
+MARKET_OFFER = {"type": "function", "function": {
+    "name": "offer_market_reference", "parameters": MARKET_PARAMETERS,
+    "description": "Suggest an optional rate or performance check when the user is considering an exchange "
+                   "and has not asked for market data. Ask for consent before any external lookup."}}
+MARKET_LOOKUP = {"type": "function", "function": {
+    "name": "get_market_reference", "parameters": MARKET_PARAMETERS,
+    "description": "Return a verified daily reference rate or historical change directly when the current user "
+                   "asks for a specific pair. Use current for an ordinary exchange-rate request. Ask which "
+                   "currency is intended for ambiguous pesos or dollars. Do not use for an unsolicited "
+                   "suggestion, holdings, transfers or executable quotes."}}
 
 
 def market_today():
@@ -91,14 +97,18 @@ def data_provider(request):
     pair = {request["base"], request["quote"]}
     if pair == {"USD", "COP"}:
         return "banrep"
+    if "ARS" in pair and pair - {"ARS"} <= BCRA_CURRENCIES:
+        return "bcra"
     if pair <= ECB_CURRENCIES:
         return "ecb"
     return None
 
 
 def source_name(provider, english):
+    via = "via" if english else "vía"
+    if provider == "bcra":
+        return f"Banco Central de la República Argentina (BCRA), {via} Frankfurter"
     if provider == "banrep":
-        via = "via" if english else "vía"
         return f"TRM · Superintendencia Financiera de Colombia (CC BY-SA 4.0), {via} Frankfurter"
     return "European Central Bank via Frankfurter" if english else "Banco Central Europeo vía Frankfurter"
 
@@ -178,7 +188,12 @@ def market_reference(args, english=False):
     base, quote, period = request["base"], request["quote"], request["period"]
     provider = data_provider(request)
     if not provider:
-        return chart_reference(request, english)
+        chart = chart_reference(request, english)
+        if request.get("source") == "tradingview":
+            return chart
+        issue = ("I don’t have a verified numeric rate for this pair." if english else
+                 "No tengo una tasa numérica verificada para este par.")
+        return issue + "\n" + chart
     start, end = period_dates(period, market_today())
     try:
         end_date, end_rate = read_rate(provider, base, quote, end)

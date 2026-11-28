@@ -69,6 +69,16 @@ class MarketReferenceTests(unittest.TestCase):
         network.assert_called_once()
 
     @patch("gateway.market.urlopen")
+    def test_argentine_peso_reference_preserves_pair_direction_and_source(self, network):
+        for base, quote, rate in (("ARS", "COP", 2.2), ("COP", "ARS", 0.45)):
+            with self.subTest(base=base):
+                network.return_value = response("2026-04-29", rate, base, quote)
+                answer = market_reference(terms(base, quote))
+                self.assertIn(f"2026-04-29 · 1 {base} = {rate} {quote}", answer)
+                self.assertIn("BCRA", answer)
+                self.assertIn("/v2/providers/bcra/rates?", network.call_args.args[0])
+
+    @patch("gateway.market.urlopen")
     def test_comparison_uses_published_endpoint_dates_in_requested_direction(self, network):
         network.side_effect = [response("2026-04-30", 0.80, "USD", "EUR"),
                                response("2026-03-30", 0.85, "USD", "EUR")]

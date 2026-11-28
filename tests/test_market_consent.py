@@ -49,9 +49,13 @@ class MarketConsentTests(unittest.TestCase):
         if request["extra_body"].get("response_format"):
             return Stream(chunk(json.dumps({"decision": self.choice}), "stop"))
         text = request["messages"][-1]["content"]
+        if text.startswith("¿Cuál es la tasa de ARS/COP"):
+            return tool_stream("get_market_reference", terms("ARS", "COP"))
         if text.startswith("Compara"):
+            return tool_stream("get_market_reference", terms(period="7d"))
+        if text.startswith("Estoy pensando"):
             return tool_stream("offer_market_reference", terms(period="7d"))
-        if text.startswith("Muestra"):
+        if text.startswith("Estoy evaluando BTC"):
             return tool_stream("offer_market_reference", terms("BTC", "USD"))
         return Stream(chunk(self.generic, "stop"))
 
@@ -59,8 +63,26 @@ class MarketConsentTests(unittest.TestCase):
         self.channel.handle({"type": "text", "text": {"body": text}, "id": mid, "from": self.sender})
         return self.whatsapp.send.call_args.args[1]
 
+    def test_requested_ars_cop_is_answered_on_first_message_without_account_access(self):
+        self.rate.return_value = date(2026, 4, 29), Decimal("2.25")
+        answer = self.send("¿Cuál es la tasa de ARS/COP?", "direct")
+        self.rate.assert_called_once_with("bcra", "ARS", "COP", date(2026, 4, 30))
+        self.assertIn("2026-04-29 · 1 ARS = 2.25 COP", answer)
+        self.assertIn("Banco Central de la República Argentina", answer)
+        self.assertNotIn("?", answer)
+        self.assertNotIn("TradingView", answer)
+        self.send("Sí", "stale")
+        self.assertEqual(self.rate.call_count, 1)
+        self.belo.call.assert_not_called()
+
+    def test_explicit_history_returns_change_without_an_offer(self):
+        self.rate.side_effect = [(date(2026, 4, 30), Decimal("4000")), (date(2026, 4, 23), Decimal("3750"))]
+        answer = self.send("Compara USD/COP esta última semana", "history")
+        self.assertIn("+6.67%", answer)
+        self.assertNotIn("?", answer)
+
     def test_accept_delivers_numeric_change_only_after_confirmation(self):
-        offer = self.send("Compara USD/COP esta última semana", "offer")
+        offer = self.send("Estoy pensando en cambiar USD a COP", "offer")
         self.assertIn("USD/COP", offer)
         self.assertIn("Frankfurter", offer)
         self.rate.assert_not_called()
@@ -74,7 +96,7 @@ class MarketConsentTests(unittest.TestCase):
         self.belo.call.assert_not_called()
 
     def test_conditional_reply_keeps_offer_and_no_discards_it(self):
-        self.send("Compara USD/COP esta última semana", "offer")
+        self.send("Estoy pensando en cambiar USD a COP", "offer")
         self.choice = "clarify"
         repeat = self.send("Solo si se puede pagar después", "conditional")
         self.assertIn("¿Quieres", repeat)
@@ -85,7 +107,7 @@ class MarketConsentTests(unittest.TestCase):
     def test_unrelated_reply_binding_rotation_and_expiration_invalidate_the_offer(self):
         for key in ("unrelated", "binding", "expired"):
             with self.subTest(cause=key):
-                self.send("Compara USD/COP esta última semana", "offer-" + key)
+                self.send("Estoy pensando en cambiar USD a COP", "offer-" + key)
                 if key == "unrelated":
                     self.assertEqual(self.send("Cuéntame algo distinto", "another-topic"), self.generic)
                 elif key == "binding":
@@ -97,12 +119,12 @@ class MarketConsentTests(unittest.TestCase):
 
     def test_stale_positive_delivery_cannot_confirm_a_new_offer(self):
         self.send("Sí", "old-message")
-        self.send("Compara USD/COP esta última semana", "new-offer")
+        self.send("Estoy pensando en cambiar USD a COP", "new-offer")
         self.send("Sí", "old-message")
         self.rate.assert_not_called()
 
     def test_chart_link_passes_gateway_only_from_the_confirmed_offer(self):
-        message = self.send("Muestra BTC/USD en TradingView", "chart")
+        message = self.send("Estoy evaluando BTC frente al dólar", "chart")
         self.assertIn("¿Te lo envío?", message)
         self.assertNotIn("https://", message)
         accepted = self.send("Sí", "yes-chart")
