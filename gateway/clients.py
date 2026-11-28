@@ -1,0 +1,114 @@
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024):
+    headers = {"Authorization": "Bearer " + token}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data, headers)
+    with build_opener(NoRedirect()).open(req, timeout=12) as response:
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("Upstream response exceeds limit.")
+        return raw if binary else json.loads(raw)
+
+
+class BankAPI:
+    def __init__(self, url, token, transport=request):
+        self.url = url.rstrip("/")
+        self.token = token
+        self.transport = transport
+
+    def state(self):
+        return self.transport(self.url + "/api/state", self.token)
+
+    def status(self, ref):
+        try:
+            return self.transport(self.url + "/api/operations/" + ref, self.token)
+        except HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def propose(self, request_id, payee, amount, currency):
+        return self.transport(self.url + "/api/proposals", self.token, {
+            "request_id": request_id, "payee": payee, "amount": amount, "currency": currency
+        })
+
+
+class WhatsApp:
+    def __init__(self, phone_id, token, version, transport=request):
+        if not re.fullmatch(r"[0-9]+", phone_id) or not re.fullmatch(r"v[0-9]+\.[0-9]+", version):
+            raise ValueError("Invalid Graph API version or phone number ID.")
+        self.phone_id = phone_id
+        self.token = token
+        self.base = "https://graph.facebook.com/" + version
+        self.transport = transport
+
+    def send(self, sender, text):
+        self.transport(self.base + "/" + self.phone_id + "/messages", self.token, {
+            "messaging_product": "whatsapp", "to": sender, "type": "text",
+            "text": {"body": text, "preview_url": False}
+        })
+
+    def audio(self, media_id):
+        info = self.transport(self.base + "/" + media_id + "?phone_number_id=" + self.phone_id, self.token)
+        url = urlsplit(info["url"])
+        host = url.hostname or ""
+        if (url.scheme != "https" or url.username or url.password or url.port not in (443, None)
+                or not (host == "lookaside.fbsbx.com" or host == "lookaside.facebook.com")
+                or not str(info.get("mime_type", "")).lower().startswith("audio/ogg")):
+            raise ValueError("Invalid WhatsApp voice media response.")
+        return self.transport(info["url"], self.token, binary=True, limit=16 * 1024 * 1024)
+
+
+class Hermes:
+    def __init__(self, python, source_root, bedrock_model=None):
+        self.python = python
+        self.root = str(Path(source_root).resolve(strict=True))
+        self.model = bedrock_model
+        self.worker = str(Path(__file__).with_name("hermes_worker.py").resolve())
+
+    def invoke(self, action, value):
+        allowed = {"HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "HERMES_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+        if action == "classify":
+            allowed.update({
+                "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+                "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+                "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+                "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME",
+            })
+        else:
+            allowed.update({"HERMES_LOCAL_STT_LANGUAGE", "VOICE_TOOLS_OPENAI_KEY", "GROQ_API_KEY", "HF_HOME"})
+        env = {k: os.environ[k] for k in allowed if k in os.environ}
+        command = [self.python, "-I", self.worker, self.root, action]
+        result = subprocess.run(command, input=json.dumps(value), capture_output=True, text=True,
+                                cwd=self.root, env=env, timeout=90, check=True)
+        return json.loads(result.stdout)
+
+    def transcribe(self, audio):
+        with tempfile.NamedTemporaryFile(suffix=".ogg") as recording:
+            recording.write(audio)
+            recording.flush()
+            return self.invoke("transcribe", {"file": recording.name})
+
+    def classify(self, content):
+        if self.model:
+            return self.invoke("classify", {"text": content, "model": self.model})
+        return "help"

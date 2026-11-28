@@ -1,13 +1,12 @@
 ---
 name: update-readme-for-pr
-description: Update the 30X Agentic Banking README harness from a pull request's diff and test evidence. Use when preparing a PR or bringing its architecture, use case flows, integration scenarios or fixes up to date.
+description: Maintain the banking README architecture, use case flows, integration scenarios and fixes when a pull request changes project behavior or status.
 ---
 
 # Update the README for a pull request
 
-1. Read the current root `README.md` and the changes in the PR. For an existing PR, use its actual base branch and head commit. For a PR in preparation, include the local staged and unstaged changes and any new files intended for it. Work on the PR's branch or worktree so the README edit belongs to the same change.
-2. Match observable behavior to the affected README section. Update the Mermaid architecture when a boundary or responsibility changes. Update the relevant use case flow when a user action, approval, failure path or provider capability changes. Preserve existing UC and IT identifiers so links and test history stay usable.
-3. For each affected integration scenario, inspect or run the relevant check. Record the fixture or command, expected outcome and actual evidence. Use **🟠 PENDING** for planned, unrun or failing checks and **🟢 DONE** for verified results. Identify whether evidence comes from a simulator, a live read-only integration or provider documentation. A simulator pass proves the simulated path. Only mark a live path complete when corresponding live evidence exists.
-4. In **Fixes**, record the observed symptom, affected UC or IT, correction and regression result. Keep documentation corrections explicitly labeled. Link to relevant test code, a sanitized check run or an applicable primary source. Keep account details, approval links and tokens out of the public README.
-5. Keep project prose in English. Confirm the architecture, diagrams, demo amounts, table statuses and navigation agree after the edit. Check the edited Markdown with `git diff --check` (and `git diff --cached --check` for staged changes). Parse or preview changed Mermaid diagrams where a renderer is available.
-6. Summarize the affected flows, checks run and any remaining pending items in the PR description or handoff. If the diff and the available evidence do not change the harness, report that finding without making a cosmetic edit.
+1. Read the root AGENTS.md, README.md and the actual branch diff, including intended new files. Trace each affected entry point to its implementation.
+2. Preserve the UC and IT identifiers. Update the architecture diagram, affected flow and corresponding status together. Distinguish local simulation, configured adapters, cloud resources and live operations.
+3. Run the affected checks outside tracked output paths. Mark an item 🟢 DONE only for behavior verified at that boundary. Mark planned, partial or unverified behavior 🟠 PENDING. Split an item when its local and live states differ.
+4. Write English descriptions of completed or pending work. Record commands users need to operate the project. Keep test results, run links, logs and implementation justifications out of the repository.
+5. Check relative links, rendered diagram syntax, labels and git diff whitespace. Report verification to the user in chat.

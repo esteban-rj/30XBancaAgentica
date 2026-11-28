@@ -1,0 +1,190 @@
+import http.client
+import json
+import os
+import re
+import signal
+import sys
+from contextlib import closing
+
+
+HOST = "b2b.belo.app"
+PATH = "/mcp"
+VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+TIMEOUT = 10
+DEADLINE = 30
+MAX_BYTES = 1024 * 1024
+MAX_PAGES = 32
+MAX_TOOLS = 4096
+NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+
+
+class DiscoveryError(Exception):
+    pass
+
+
+def parse_json(raw):
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError):
+        raise DiscoveryError("Invalid JSON from provider.") from None
+
+
+def result_for(message, request_id):
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        raise DiscoveryError("Invalid JSON-RPC response.")
+    if type(message.get("id")) is not int or message["id"] != request_id or "method" in message:
+        raise DiscoveryError("Unexpected JSON-RPC response ID or method.")
+    if "error" in message or not isinstance(message.get("result"), dict):
+        raise DiscoveryError("The provider did not return a successful result.")
+    return message["result"]
+
+
+def chunks(response):
+    total = 0
+    while True:
+        block = response.read1(min(16384, MAX_BYTES - total + 1))
+        if not block:
+            return
+        total += len(block)
+        if total > MAX_BYTES:
+            raise DiscoveryError("Provider response exceeded the size limit.")
+        yield block
+
+
+def event_lines(response):
+    pending = bytearray()
+    after_cr = False
+    for block in chunks(response):
+        if after_cr and block.startswith(b"\n"):
+            block = block[1:]
+        if not block:
+            after_cr = False
+            continue
+        after_cr = block.endswith(b"\r")
+        start = 0
+        for match in re.finditer(rb"\r\n?|\n", block):
+            pending.extend(block[start:match.start()])
+            yield bytes(pending)
+            pending.clear()
+            start = match.end()
+        pending.extend(block[start:])
+
+
+def stream_result(response, request_id):
+    data = []
+    event = b"message"
+    first_line = True
+    for line in event_lines(response):
+        if first_line:
+            line = line.removeprefix(b"\xef\xbb\xbf")
+            first_line = False
+        if not line:
+            if any(data) and event == b"message":
+                message = parse_json(b"\n".join(data))
+                if isinstance(message, dict) and "method" in message and "id" not in message:
+                    data.clear()
+                    event = b"message"
+                    continue
+                return result_for(message, request_id)
+            data.clear()
+            event = b"message"
+        else:
+            key, _, value = line.partition(b":")
+            value = value.removeprefix(b" ")
+            if key == b"data":
+                data.append(value)
+            elif key == b"event":
+                event = value
+    raise DiscoveryError("Provider stream ended before the result.")
+
+
+def exchange(token, message, version=None, session=None):
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+    if version:
+        headers["MCP-Protocol-Version"] = version
+    if session:
+        headers["Mcp-Session-Id"] = session
+    with closing(http.client.HTTPSConnection(HOST, timeout=TIMEOUT)) as connection:
+        connection.request("POST", PATH, body=json.dumps(message).encode("utf-8"), headers=headers)
+        with connection.getresponse() as response:
+            if "id" not in message:
+                if response.status != 202:
+                    raise DiscoveryError(f"Provider returned HTTP {response.status} for initialization notification.")
+                return {}, None
+            if response.status != 200:
+                raise DiscoveryError(f"Provider returned HTTP {response.status} for discovery.")
+            kind = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
+            if kind == "application/json":
+                result = result_for(parse_json(b"".join(chunks(response))), message["id"])
+            elif kind == "text/event-stream":
+                result = stream_result(response, message["id"])
+            else:
+                raise DiscoveryError("Unsupported provider response type.")
+            return result, response.getheader("Mcp-Session-Id")
+
+
+def discover(token):
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token):
+        raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
+    initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": VERSIONS[0], "capabilities": {},
+        "clientInfo": {"name": "30x-capability-discovery", "version": "1.0"}}}
+    info, session = exchange(token, initialize)
+    version = info.get("protocolVersion")
+    if version not in VERSIONS:
+        raise DiscoveryError("Unsupported provider protocol version.")
+    if session is not None and not re.fullmatch(r"[!-~]{1,1024}", session):
+        raise DiscoveryError("Invalid provider session.")
+    capabilities = info.get("capabilities")
+    if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
+        raise DiscoveryError("Provider did not advertise tool discovery.")
+    exchange(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, version, session)
+    names = set()
+    cursors = set()
+    params = {}
+    for page in range(MAX_PAGES):
+        message = {"jsonrpc": "2.0", "id": page + 2, "method": "tools/list", "params": params}
+        result, _ = exchange(token, message, version, session)
+        items = result.get("tools")
+        if not isinstance(items, list) or len(names) + len(items) > MAX_TOOLS:
+            raise DiscoveryError("Invalid or oversized provider catalog.")
+        for item in items:
+            name = item.get("name") if isinstance(item, dict) else None
+            if not isinstance(name, str) or not NAME.fullmatch(name) or token in name or name == session:
+                raise DiscoveryError("Provider returned an invalid tool name.")
+            names.add(name)
+        cursor = result.get("nextCursor")
+        if cursor is None:
+            return sorted(names)
+        if not isinstance(cursor, str) or not 1 <= len(cursor) <= 4096 or cursor in cursors:
+            raise DiscoveryError("Invalid or repeated provider pagination cursor.")
+        cursors.add(cursor)
+        params = {"cursor": cursor}
+    raise DiscoveryError("Provider catalog exceeded the pagination limit.")
+
+
+def deadline_expired(signum, frame):
+    raise DiscoveryError("Discovery timed out.")
+
+
+def main():
+    previous = signal.signal(signal.SIGALRM, deadline_expired)
+    signal.alarm(DEADLINE)
+    try:
+        names = discover(os.environ.get("BELO_ACCESS_TOKEN"))
+        print(json.dumps(names))
+    except DiscoveryError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except (OSError, http.client.HTTPException):
+        print("Cannot reach the provider over HTTPS.", file=sys.stderr)
+        return 1
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
