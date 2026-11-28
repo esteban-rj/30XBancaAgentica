@@ -6,7 +6,7 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac receives WhatsApp messages, pairs the phone and delivers live belo balances for text and spoken BTC requests. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The Mac pairs the WhatsApp phone, interprets text and voice with Hermes, and delivers live belo balances. |
 | 🟠 PENDING | Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
 
 ## Run the demo
@@ -210,7 +210,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-17 | Transcribe a synthetic Spanish balance request with OpenAI from the local gateway | 🟢 DONE |
 | IT-18 | Recognize a spoken BTC balance request, read the linked belo account and deliver the BTC-only reply to the paired phone | 🟢 DONE |
 | IT-19 | Interpret free-form text and a Spanish voice note with Hermes and OpenAI, and select the requested currency from a synthetic account | 🟢 DONE |
-| IT-20 | Deliver a free-form asset lookup by text and by voice to the paired WhatsApp phone through Hermes and the live belo connector | 🟠 PENDING |
+| IT-20 | Interpret requests from the paired phone by text and by voice, read from the live belo connector and deliver the replies through WhatsApp | 🟢 DONE |
 
 ## Fixes
 
