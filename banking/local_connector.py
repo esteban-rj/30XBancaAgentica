@@ -127,6 +127,29 @@ def serve(token, lifetime, session_key):
     raise DiscoveryError("belo authorization expired. Restart the connector to authorize again.")
 
 
+def sender_number(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\+?[0-9 ()\-]+", value.strip()):
+        raise ValueError("Enter your WhatsApp number with the country code.")
+    digits = re.sub(r"[ ()\-]", "", value.strip()).removeprefix("+")
+    if not re.fullmatch(r"[1-9][0-9]{4,14}", digits):
+        raise ValueError("Enter your WhatsApp number with the country code.")
+    return digits
+
+
+def select_sender(supplied):
+    if supplied is not None:
+        try:
+            return sender_number(supplied)
+        except ValueError as error:
+            raise DiscoveryError(str(error)) from None
+    while True:
+        entered = input("Your paired WhatsApp number with country code (for example +57 300 000 0000): ")
+        try:
+            return sender_number(entered)
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Connect this Mac to the 30X development WhatsApp balance gateway.")
     options = parser.add_mutually_exclusive_group()
@@ -136,9 +159,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     directory = Path.home() / "Library" / "Application Support" / "30X Agentic Banking"
     try:
-        sender = args.sender if args.sender is not None else input("Your paired WhatsApp number (country code, digits only): ").strip()
-        if not re.fullmatch(r"[0-9]{5,20}", sender):
-            raise DiscoveryError("Enter your paired WhatsApp number as digits, including the country code.")
+        sender = select_sender(args.sender)
         client_id = select_client(directory, args.client_id, args.register)
         print("Authorize account:read in your browser on this Mac.", flush=True)
         grant = authorize_local(client_id, 8765, webbrowser.open)

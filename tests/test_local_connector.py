@@ -126,5 +126,13 @@ class MacConnectorTests(unittest.TestCase):
         self.assertIn("unsupported currency or amount format", output.getvalue())
 
 
+class PhoneInputTests(unittest.TestCase):
+    def test_interactive_entry_recovers_and_normalizes_international_numbers(self):
+        with patch("builtins.input", side_effect=["typo", "+57 (300) 000-0000"]), redirect_stderr(io.StringIO()):
+            self.assertEqual(connector.select_sender(None), "573000000000")
+        with self.assertRaises(belo.DiscoveryError):
+            connector.select_sender("abc573000000000")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,7 @@ Use your Mac to authorize read-only access to belo and keep the connector runnin
    python3 -m banking.local_connector --client-id CLIENT_ID
    ```
 
-3. When prompted in Terminal, enter your own paired WhatsApp number with the country code, using digits only. On this same Mac, sign in to the intended account in the belo authorization page and review the `account:read` permission. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
+3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. On this same Mac, sign in to the intended account in the belo authorization page and review the `account:read` permission. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
 4. In the private WhatsApp chat with the test sender, send the full **`conecta belo …`** text printed in Terminal. The part after `belo` is a pairing digest specific to this phone number and connector run. Wait for **“Conector de belo vinculado”**. Keep provider tokens, sign-in codes and callback URLs out of chat.
 
 ## Check the balance
