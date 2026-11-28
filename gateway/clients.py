@@ -1,9 +1,12 @@
+import hmac
+import http.client
 import json
 import os
 import re
 import secrets
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -27,6 +30,69 @@ def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024, conte
         if len(raw) > limit:
             raise ValueError("Upstream response exceeds limit.")
         return raw if binary else json.loads(raw)
+
+
+class HermesIntentClient:
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def interpret(self, text):
+        result = None
+        if not isinstance(text, str) or not 0 < len(text) <= 4096:
+            return None
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=18)) as connection:
+                connection.request("POST", "/interpret", json.dumps({"text": text}).encode(),
+                                   {"Content-Type": "application/json"})
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        body = response.read(2049)
+                        if len(body) <= 2048:
+                            result = json.loads(body)
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("hermes_intent", received=int(isinstance(result, dict)))
+        return result if isinstance(result, dict) else None
+
+
+class BelocitoClient:
+    _omitted = object()
+
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted):
+        result = None
+        payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        if session is not None:
+            payload["session"] = session
+        if retry is not self._omitted:
+            if type(retry) is not bool or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{64}", session):
+                raise ValueError("A retry flag requires a boolean and a valid session.")
+            payload["retry"] = retry
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=36)) as conn:
+                conn.request("POST", "/respond", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+                with conn.getresponse() as response:
+                    body = response.read(32769)
+                    if response.status == 200 and len(body) <= 32768:
+                        value = json.loads(body)
+                        if isinstance(value, dict) and set(value) == {"reply"}:
+                            reply = value["reply"]
+                            if isinstance(reply, str) and 0 < len(reply.strip()) <= 4096 and "\x00" not in reply:
+                                result = reply.strip()
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("belocito_reply", received=int(result is not None))
+        return result
 
 
 class BankAPI:
@@ -53,16 +119,62 @@ class BankAPI:
 
 
 class WhatsApp:
-    def __init__(self, phone_id, token, version, transport=request):
+    def __init__(self, phone_id, token, version, transport=request, *, audit=None):
         if not re.fullmatch(r"[0-9]+", phone_id) or not re.fullmatch(r"v[0-9]+\.[0-9]+", version):
             raise ValueError("Invalid Graph API version or phone number ID.")
         self.phone_id = phone_id
         self.token = token
         self.base = "https://graph.facebook.com/" + version
         self.transport = transport
+        self.audit = audit
+
+    def verify_credentials(self, secret):
+        if not self.token or not secret:
+            raise ValueError("Set WHATSAPP_CLOUD_ACCESS_TOKEN and WHATSAPP_CLOUD_APP_SECRET.")
+        url = f"{self.base}/{self.phone_id}?fields=id"
+        proof = hmac.digest(secret.encode(), self.token.encode(), "sha256").hex()
+        for target, failure in (
+            (url, "Meta could not verify the access token and phone ID."),
+            (url + "&appsecret_proof=" + proof, "Meta could not verify the app secret for this token."),
+        ):
+            try:
+                result = self.transport(target, self.token)
+            except HTTPError as error:
+                raise ValueError(f"{failure} HTTP {error.code}.") from None
+            except ValueError:
+                raise ValueError(failure) from None
+            if not isinstance(result, dict) or result.get("id") != self.phone_id:
+                raise ValueError(failure)
+
+    def send_message(self, body):
+        url = self.base + "/" + self.phone_id + "/messages"
+        if not self.audit:
+            self.transport(url, self.token, body)
+            return
+        try:
+            result = self.transport(url, self.token, body)
+        except HTTPError as error:
+            code = 0
+            try:
+                value = json.loads(error.read(4096))["error"]["code"]
+                if type(value) is int and 0 <= value <= 99999999:
+                    code = value
+            except (ValueError, OSError, KeyError, TypeError, RecursionError):
+                pass
+            self.audit("meta_reply_error", http_status=error.code, graph_code=code)
+            raise OSError("Meta rejected the message.") from None
+        except (OSError, ValueError):
+            self.audit("meta_reply_error", http_status=0, graph_code=0)
+            raise OSError("Meta delivery was not confirmed.") from None
+        messages = result.get("messages") if isinstance(result, dict) else None
+        if not (isinstance(messages, list) and len(messages) == 1 and isinstance(messages[0], dict)
+                and isinstance(messages[0].get("id"), str) and messages[0]["id"]):
+            self.audit("meta_reply_error", http_status=0, graph_code=0)
+            raise OSError("Meta delivery was not confirmed.")
+        self.audit("meta_reply_accepted", messages=1)
 
     def send(self, sender, text):
-        self.transport(self.base + "/" + self.phone_id + "/messages", self.token, {
+        self.send_message({
             "messaging_product": "whatsapp", "to": sender, "type": "text",
             "text": {"body": text, "preview_url": False}
         })
@@ -83,7 +195,7 @@ class WhatsApp:
         media_id = result.get("id")
         if not isinstance(media_id, str) or not media_id.isdigit():
             raise ValueError("Meta did not return a media ID.")
-        self.transport(base + "/messages", self.token, {
+        self.send_message({
             "messaging_product": "whatsapp", "to": sender, "type": "audio", "audio": {"id": media_id, "voice": True},
         })
 

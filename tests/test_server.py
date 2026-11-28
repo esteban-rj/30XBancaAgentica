@@ -81,6 +81,32 @@ class BankingHTTP(unittest.TestCase):
         self.assertEqual(rejected["status"], "rejected")
         self.assertEqual(self.call("/api/state", headers=owner)[1]["balance"], 300000)
 
+    def test_compose_binds_with_separate_owner_and_internal_service_credentials(self):
+        owner = "local-owner-" * 4
+        token = "local-service-" * 4
+        for invalid in ("", "short", owner):
+            with self.assertRaises(ValueError):
+                create_server(self.root / "invalid-wallet", 0, invalid, owner_secret=owner)
+        server = create_server(self.root / "compose-wallet", 0, token, owner_secret=owner)
+        self.addCleanup(server.ledger.close)
+        self.serve(server)
+        port = server.server_port
+        internal = {"Host": f"payments:{port}", "Authorization": "Bearer " + token}
+        self.assertEqual(server.server_address[0], "0.0.0.0")
+        self.assertEqual(self.call("/api/state", headers=internal, port=port)[0], 200)
+        self.assertEqual(self.call("/api/state", headers={"Host": internal["Host"]}, port=port)[0], 403)
+        self.assertEqual(self.call("/api/session", headers=internal, port=port)[0], 403)
+        self.assertEqual(self.call("/api/login", {"key": owner}, internal, port=port)[0], 403)
+        self.assertEqual(self.call("/api/budget", {"limit": 210000}, internal, port=port)[0], 403)
+        self.assertEqual(self.call("/api/state", headers={"Host": "other.example"}, port=port)[0], 403)
+        self.assertTrue(self.call("/api/session", port=port)[1]["owner_login"])
+        self.assertEqual(self.call("/api/login", {"key": token}, port=port)[0], 403)
+        status, session, cookie = self.call("/api/login", {"key": owner}, port=port)
+        self.assertEqual(status, 200)
+        browser = {"Cookie": cookie.split(";")[0], "X-CSRF-Token": session["csrf"]}
+        self.assertEqual(self.call("/api/budget", {"limit": 210000}, browser, port=port)[0], 200)
+        self.assertEqual(self.call("/api/login", {"key": owner}, port=port)[0], 200)
+
     def test_whatsapp_to_browser_receipt(self):
         bank = BankAPI(self.url, "internal-test-token")
         messages = Messages()

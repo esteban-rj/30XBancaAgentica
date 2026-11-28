@@ -97,7 +97,7 @@ def read_callback(query, state):
     return None
 
 
-def authorize_local(client_id, port, open_browser=None):
+def authorize_local(client_id, port, open_browser=None, *, compose_callback=False):
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     host = f"127.0.0.1:{port}"
     redirect_uri = f"http://{host}/callback"
@@ -129,7 +129,7 @@ def authorize_local(client_id, port, open_browser=None):
             self.end_headers()
             self.wfile.write(b"Return to your terminal for the authorization status.")
 
-    with HTTPServer(("127.0.0.1", port), Callback) as server:
+    with HTTPServer(("0.0.0.0" if compose_callback else "127.0.0.1", port), Callback) as server:
         server.timeout = 1
         url = make_authorization(client_id, redirect_uri, state, verifier)
         if open_browser is None or not open_browser(url):

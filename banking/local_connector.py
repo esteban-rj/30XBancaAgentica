@@ -5,19 +5,21 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
 import tempfile
 import time
 import webbrowser
-from contextlib import closing, suppress
+from contextlib import closing, nullcontext, suppress
 from pathlib import Path
 
 from .balance_data import pairing_digest
 from .belo import AuthorizationRejected, DiscoveryError, UnsupportedBalanceTool, read_balances, verify_balance_tool
-from .belo_oauth import authorize_local, register_client
+from .belo_oauth import SCOPE, authorize_local, register_client
+from .hermes_mcp import grant_broker
 
 
-GATEWAY_HOST = "9jc04w8fwh.execute-api.us-east-2.amazonaws.com"
+AWS_GATEWAY_HOST = "9jc04w8fwh.execute-api.us-east-2.amazonaws.com"
 CALLBACK = "http://127.0.0.1:8765/callback"
 CLIENT_ID = re.compile(r"[A-Za-z0-9._~:-]{1,512}")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
@@ -27,7 +29,7 @@ class GatewayUnavailable(Exception):
     pass
 
 
-def select_client(directory, supplied, register):
+def select_client(directory, supplied, register, fallback=None):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory.chmod(0o700)
     destination = directory / "belo-client-id"
@@ -38,6 +40,7 @@ def select_client(directory, supplied, register):
             if not CLIENT_ID.fullmatch(saved):
                 raise DiscoveryError("Saved client ID is invalid. Supply the registered ID with --client-id.")
             return saved
+        supplied = supplied or fallback
         if supplied is None and not register:
             raise DiscoveryError("First run: use --register or --client-id with a registered loopback client.")
         selected = register_client(CALLBACK) if supplied is None else supplied
@@ -54,9 +57,12 @@ def select_client(directory, supplied, register):
         return selected
 
 
-def gateway_call(session_key, operation, data):
+def gateway_call(session_key, operation, data, *, mode="local"):
+    endpoints = {"local": (http.client.HTTPConnection, "127.0.0.1:8081"), "compose": (http.client.HTTPConnection, "gateway:8081"),
+                 "aws": (http.client.HTTPSConnection, AWS_GATEWAY_HOST)}
+    connection_type, host = endpoints[mode]
     headers = {"Authorization": "Bearer " + session_key, "Content-Type": "application/json", "Accept": "application/json"}
-    with closing(http.client.HTTPSConnection(GATEWAY_HOST, timeout=5)) as connection:
+    with closing(connection_type(host, timeout=5)) as connection:
         connection.request("POST", "/whatsapp/connector/" + operation, json.dumps(data).encode(), headers)
         with connection.getresponse() as response:
             if operation == "result" and response.status == 409:
@@ -94,7 +100,7 @@ def balance_result(token, request_id):
     return {"id": request_id, "unavailable": True}
 
 
-def serve(token, lifetime, session_key):
+def serve(token, lifetime, session_key, *, mode="local"):
     expires = time.monotonic() + lifetime
     backoff = 1
     pending = None
@@ -103,18 +109,18 @@ def serve(token, lifetime, session_key):
         try:
             if pending is None or time.monotonic() >= pending_until:
                 pending = None
-                request = gateway_call(session_key, "poll", {})
+                request = gateway_call(session_key, "poll", {}, mode=mode)
                 if request and time.monotonic() < expires:
                     pending_until = time.monotonic() + 8
                     try:
                         pending = balance_result(token, request["id"])
                     except AuthorizationRejected:
                         with suppress(GatewayUnavailable, OSError, http.client.HTTPException):
-                            gateway_call(session_key, "result", {"id": request["id"], "unavailable": True})
+                            gateway_call(session_key, "result", {"id": request["id"], "unavailable": True}, mode=mode)
                         raise DiscoveryError("belo authorization ended. Restart the connector to authorize again.") from None
             if pending is not None:
                 if time.monotonic() < min(expires, pending_until):
-                    ack = gateway_call(session_key, "result", pending)
+                    ack = gateway_call(session_key, "result", pending, mode=mode)
                     if "balances" in pending and ack["accepted"]:
                         print("The gateway accepted the balance response.", flush=True)
                 pending = None
@@ -150,21 +156,32 @@ def select_sender(supplied):
             print(str(error), file=sys.stderr)
 
 
+def stop_connector(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Connect this Mac to the 30X development WhatsApp balance gateway.")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--client-id", help="Use an existing public client registered for this Mac's callback.")
     options.add_argument("--register", action="store_true", help="Register a public loopback client if none was saved.")
     parser.add_argument("--sender", help="WhatsApp sender ID, including country code, digits only.")
+    parser.add_argument("--gateway", choices=("local", "aws"), help="Gateway for a native connector (default: local).")
     args = parser.parse_args(argv)
-    directory = Path.home() / "Library" / "Application Support" / "30X Agentic Banking"
+    mode = os.environ.get("BELO_CONNECTOR_MODE", "local")
+    if mode not in ("local", "compose") or (mode == "compose" and args.gateway):
+        parser.error("Use the Compose connector with its internal gateway, or run natively with --gateway.")
+    in_container = mode == "compose"
+    destination = args.gateway or mode
+    directory = Path("/data") if in_container else Path.home() / "Library" / "Application Support" / "30X Agentic Banking"
     try:
         sender = select_sender(args.sender)
-        client_id = select_client(directory, args.client_id, args.register)
+        client_id = select_client(directory, args.client_id, args.register, os.environ.get("BELO_CLIENT_ID") or None)
         print("Authorize account:read in your browser on this Mac.", flush=True)
-        grant = authorize_local(client_id, 8765, webbrowser.open)
+        grant = authorize_local(client_id, 8765, None if in_container else webbrowser.open, compose_callback=in_container)
         token = grant["access_token"]
         lifetime = grant.get("expires_in", 900)
+        scope = grant.get("scope", SCOPE)
         del grant
         if type(lifetime) is not int or not 0 < lifetime <= 2**31:
             raise DiscoveryError("The provider returned an invalid authorization lifetime.")
@@ -177,10 +194,12 @@ def main(argv=None):
             raise DiscoveryError("belo authorization expired. Restart the connector to authorize again.")
         key = secrets.token_urlsafe(32)
         pairing = pairing_digest(sender, key)
-        print("From your paired WhatsApp number, send this text to the agent:", flush=True)
-        print("conecta belo " + pairing, flush=True)
-        print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)
-        serve(token, expires - time.monotonic(), key)
+        session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
+        with session:
+            print("From your paired WhatsApp number, send this text to the agent:", flush=True)
+            print("conecta belo " + pairing, flush=True)
+            print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)
+            serve(token, expires - time.monotonic(), key, mode=destination)
     except DiscoveryError as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -196,4 +215,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if os.environ.get("BELO_CONNECTOR_MODE") == "compose":
+        signal.signal(signal.SIGTERM, stop_connector)
     sys.exit(main())
