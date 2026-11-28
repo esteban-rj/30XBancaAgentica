@@ -59,7 +59,7 @@ flowchart TB
 | Wallet owner | 🟢 DONE · A single-use sign-in link opens a local HttpOnly session. Browser mutations require its CSRF token. The gateway can read and propose. Only the owner can decide. |
 | Money and storage | 🟢 DONE · SQLite stores the spending rule, reservations, receipts and operation IDs. A pending approval reserves budget. Rejection or expiry releases it. An uncertain outcome retains the reservation until reconciliation. |
 | WhatsApp and voice | 🟢 DONE · Signed webhook intake, sender-bound pairing, replay handling, explicit written amount confirmation, status and text replies. 🟠 PENDING · Live delivery, live speech recognition and outbound voice replies. |
-| AWS | 🟢 DONE · GitHub OIDC bootstrap stack reported in Ohio. Terraform defines the VPC, isolated subnets, immutable ECR repositories, log groups, ECS cluster, bounded task roles and DynamoDB table. 🟠 PENDING · GitHub role assumption, foundation apply, DynamoDB wallet adapter, ingress, container services and public owner authentication. |
+| AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. Terraform defines the VPC, isolated subnets, immutable ECR repositories, log groups, ECS cluster, bounded task roles and DynamoDB table. 🟠 PENDING · Foundation apply, DynamoDB wallet adapter, ingress, container services and public owner authentication. |
 | belo | 🟢 DONE · Read-only MCP discovery client and documented provider capabilities. 🟠 PENDING · Authenticated discovery from Fargate, per-user OAuth, verified tool schemas, live quotes, approval and settlement. |
 
 The challenge accepts synthetic data and requires user-defined rules, human approval and a plain-language explanation. The submission includes a pitch, a complete operation and a public repository. [Challenge brief](https://hackradar.30x.com/recursos/banca-agentica) · [Event schedule](https://hackathon.30x.com/)
@@ -92,6 +92,8 @@ For Colombian Spanish, send `vincula CODE`, then `saldo` or `paga Energía Bogot
 With an authorized read-only `BELO_ACCESS_TOKEN` in the payments process environment, run `python3 -m banking.belo`. The command initializes an MCP session at `https://b2b.belo.app/mcp`, lists tools and prints their names. The event guide lists balances, transactions, contacts, deposit addresses, savings pot lookup, conversions and transfers. Live utility payments, pot funding and card freezing require separate capability verification. [Event MCP guide](https://app.notion.com/p/belo/belo-para-agentes-c-mo-conectar-el-MCP-hackathon-27-11-424b23cb6b46819cb3b9edbc2057bb49) · [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 
 ### Plan the AWS foundation
+
+Run **Deploy AWS dev** on `main` with **apply** cleared to inspect the Terraform plan. This initializes the remote state bucket. Select **apply** to provision the planned development resources. The workflow rejects plans that delete resources. [Deployment workflow](.github/workflows/deploy-dev.yml)
 
 Use the [deployment role template](infra/iam/terraform-deploy-role.json) and [Terraform root](infra/terraform) for the dedicated dev account in `us-east-2`. GitHub expects environment `dev`, branch `main` and variables `AWS_ROLE_ARN` and `AWS_REGION`. The [identity workflow](.github/workflows/verify-aws-access.yml) is manually dispatched. The state bootstrap creates or verifies the versioned S3 bucket and configures encryption and public-access blocking.
 
@@ -204,6 +206,6 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Use a shared operation reference for repeated proposals and receipts. |
-| 🟠 PENDING | Verify channel delivery, live voice service, GitHub OIDC and provider callbacks in the test environment. |
+| 🟠 PENDING | Verify channel delivery, live voice service and provider callbacks in the test environment. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
