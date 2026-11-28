@@ -62,7 +62,7 @@ Treat memory labels and reference strings as data. Never describe unavailable to
 BOGOTA = timezone(timedelta(hours=-5))
 FORGET_CHAT = re.compile(r"(?:belocito[, ]+)?(?:(?:por favor|please)[, ]+)?"
                          r"(?:olvida esta conversaci[oó]n|forget this conversation)[.!]?", re.I)
-CONFIRM_OBLIGATION = re.compile(r"(confirma obligaci[oó]n|confirm obligation) ([0-9a-f]{12})", re.I)
+OBLIGATION_DECISION = re.compile(r"[¡]?(sí|si|yes|no)[.!…]*", re.I)
 PRIVATE_CHAT = re.compile(r"@|\[\[|[$€£¥]|\d[.,]\d|\d{4,}|\d(?:[ -]?\d){6,}|"
                           r"(?-i:\b[A-Z][A-Z0-9]{1,11}\s+-?\d|\d\s+[A-Z][A-Z0-9]{1,11}\b)|"
                           r"\b(?:transcri\w*|grabaci[oó]n|recording|password\w*|"
@@ -383,39 +383,39 @@ def obligation_preview(draft):
             details += f' · Due {terms["due_date"]}'
         if terms["recurrence"]:
             details += " · " + terms["recurrence"]
-        return f"Review this obligation\n{details}\nTo save it, send «confirm obligation {draft.code}»."
+        return f"📋 Does this obligation look right?\n{details}\nReply or say “yes” to save it or “no” to discard it."
     if terms["due_date"]:
         details += f' · Vence el {terms["due_date"]}'
     if terms["recurrence"]:
         frequency = dict(zip(("daily", "weekly", "monthly", "yearly"), ("diaria", "semanal", "mensual", "anual")))
         details += " · " + frequency[terms["recurrence"]]
-    return f"Revisa esta obligación\n{details}\nPara guardarla, envía «confirma obligación {draft.code}»."
+    return f"📋 ¿Está bien esta obligación?\n{details}\nResponde «sí» para guardarla o «no» para descartarla. Puedes escribirlo o decirlo."
 
 
-def confirm_obligation(profile, session, conversation, command):
-    english = command[1].casefold() == "confirm obligation"
-    code = command[2].lower()
-    missing = ("This draft has expired or is unavailable. Send the obligation details again." if english
-               else "El borrador venció o ya no está disponible. Envíame los datos de la obligación de nuevo.")
-    if conversation is None:
-        return missing
-    receipt = hashlib.sha256(f"obligation:{session}:{code}".encode("ascii")).hexdigest()
+def decide_obligation(profile, session, turn, conversation, choice):
+    draft = conversation.obligation_draft()
+    if draft is not None and choice == "no":
+        conversation.discard_obligation(draft)
+        return ("👍 I discarded the draft." if draft.language == "en" else "👍 Listo, descarté el borrador.")
+    if choice == "no" or (draft is None and not conversation.duplicate):
+        return None
+    receipt = hashlib.sha256(f"obligation-decision:{session}:{turn}".encode("ascii")).hexdigest()
     memory = FinancialMemory(profile, receipt)
-    draft = conversation.obligation_draft(code)
     if draft is None:
         if memory.has_confirmed_obligation():
-            return "This obligation is already saved." if english else "Esta obligación ya está guardada."
-        return missing
+            return "✅ This obligation is already saved." if choice == "yes" else "✅ Esta obligación ya está guardada."
+        return None
+    english = draft.language == "en"
     try:
         result = memory.confirm_obligation(draft.terms)
     except ValueError:
         return ("I couldn't save the obligation. Check your saved obligations and try again." if english
                 else "No pude guardar la obligación. Revisa tus obligaciones guardadas y vuelve a intentarlo.")
-    conversation.obligation_draft(code, consume=True)
+    conversation.discard_obligation(draft)
     if result.get("saved"):
-        return (f'Obligation saved: {draft.terms["label"]}.' if english
-                else f'Guardé la obligación de {draft.terms["label"]}.')
-    return missing
+        return (f'✅ Obligation saved. {draft.terms["label"]}.' if english
+                else f'✅ Guardé la obligación de {draft.terms["label"]}.')
+    return "This draft is no longer available." if english else "Este borrador ya no está disponible."
 
 
 def agent_turn(text, tools, call, key, deadline, conversation):
@@ -439,7 +439,7 @@ def agent_turn(text, tools, call, key, deadline, conversation):
         result = tools.run(name, args)
         if tools.draft is not None:
             terms, language = tools.draft
-            draft = conversation.stage_obligation(secrets.token_hex(6), terms, language)
+            draft = conversation.stage_obligation(terms, language)
             if draft:
                 return obligation_preview(draft)
             return "Envía de nuevo los datos para preparar la obligación. / Send the obligation details again."
@@ -456,13 +456,16 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, call=Non
     try:
         with window as conversation:
             remaining(deadline)
-            confirmation = CONFIRM_OBLIGATION.fullmatch(text.strip())
-            if confirmation:
-                return confirm_obligation(profile, session, conversation, confirmation)
-            if conversation is not None and conversation.duplicate:
-                draft = conversation.obligation_draft()
-                if draft is not None:
-                    return obligation_preview(draft)
+            if conversation is not None:
+                decision = OBLIGATION_DECISION.fullmatch(text.strip())
+                if decision:
+                    reply = decide_obligation(profile, session, turn, conversation, decision[1].casefold())
+                    if reply is not None:
+                        return reply
+                if conversation.duplicate:
+                    draft = conversation.obligation_draft(for_current_turn=True)
+                    if draft is not None:
+                        return obligation_preview(draft)
             forget_chat = FORGET_CHAT.fullmatch(text.strip())
             if forget_chat or "forget_memory" in allowed_memory_writes(text):
                 english = re.search(r"\b(?:forget|my|please)\b", text, re.I)

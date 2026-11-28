@@ -102,16 +102,19 @@ class FinancialMemoryTests(unittest.TestCase):
 
         preview = ask("prepare", statement)
         self.assertIn("energía · COP 72000 · mensual", preview)
-        command = preview.split("«")[1].split("»")[0]
+        self.assertIn("📋", preview)
+        self.assertIn("«sí»", preview)
+        self.assertIn("«no»", preview)
         self.assertEqual(ask("prepare", statement, retry=True), preview)
         names = {t["function"]["name"] for t in model.call_args.kwargs["tools"]}
         self.assertIn("prepare_obligation", names)
         self.assertNotIn("save_obligation", names)
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
-        self.assertIn("venció", ask("different-pairing", command, pairing=key("other pairing")))
-        self.assertIn("Guardé", ask("confirm", command))
-        self.assertIn("ya está guardada", ask("confirm", command, retry=True))
-        self.assertIn("ya está guardada", ask("confirm-again", command))
+        unrelated = Mock(side_effect=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")))
+        self.assertEqual(ask("different-pairing", "Sí", unrelated, pairing=key("other pairing")), "¿A qué te refieres?")
+        self.assertIn("Guardé", ask("confirm", "Sí."))
+        self.assertIn("ya está guardada", ask("confirm", "Sí.", retry=True))
+        self.assertEqual(ask("confirm-again", "Sí", unrelated), "¿A qué te refieres?")
         model.assert_called_once()
         rows = self.session("list").call("list_obligations", {})["obligations"]
         self.assertEqual([{k: row[k] for k in fields} for row in rows], [fields])
@@ -125,10 +128,11 @@ class FinancialMemoryTests(unittest.TestCase):
         with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
             reply = respond("Registra Energía por 72 mil pesos colombianos cada mes", "", profile, key("draft"),
                             session=session, call=model, history=history, belo=tool_owner(), demo=tool_owner())
-            command = reply.split("«")[1].split("»")[0]
+            self.assertIn("«sí»", reply)
             respond("Olvida esta conversación", "", profile, key("reset"), session=session, history=history)
-            reply = respond(command, "", profile, key("confirm"), session=session, history=history)
-        self.assertIn("venció", reply)
+            reply = respond("Sí", "", profile, key("confirm"), session=session, history=history,
+                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), demo=tool_owner())
+        self.assertEqual(reply, "¿A qué te refieres?")
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic"})
@@ -143,10 +147,36 @@ class FinancialMemoryTests(unittest.TestCase):
                             session=session, call=model, history=history, belo=tool_owner(), demo=tool_owner())
             self.assertIn("COP 72 ·", reply)
             self.assertNotIn("72.000", reply)
-            command = reply.split("«")[1].split("»")[0]
             now += 1800
-            reply = respond(command, "", profile, key("confirm"), session=session, history=history)
-        self.assertIn("venció", reply)
+            reply = respond("Sí", "", profile, key("confirm"), session=session, history=history,
+                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), demo=tool_owner())
+        self.assertEqual(reply, "¿A qué te refieres?")
+        self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic"})
+    def test_no_discards_the_draft_and_an_unrelated_turn_closes_it(self):
+        profile, session = key("alice"), key("pairing")
+        history = RecentConversation()
+        fields = {"label": "Energía", "amount": "72000", "currency": "COP", "recurrence": "monthly", "language": "es"}
+        statement = "¿Puedes registrar la factura de energía por 72.000 COP cada mes?"
+
+        def ask(turn, message, model):
+            with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
+                return respond(message, "", profile, key(turn), session=session, history=history,
+                               call=model, belo=tool_owner(), demo=tool_owner())
+
+        def prepare(**_):
+            return tool_stream("prepare_obligation", fields)
+
+        def clarify(**_):
+            return Stream(chunk("¿A qué te refieres?", "stop"))
+
+        ask("draft", statement, prepare)
+        self.assertIn("descarté", ask("decline", "No.", None))
+        self.assertEqual(ask("late-yes", "Sí", clarify), "¿A qué te refieres?")
+        ask("second-draft", statement, prepare)
+        ask("other-topic", "Cambiemos de tema", clarify)
+        self.assertEqual(ask("late-after-switch", "Sí", clarify), "¿A qué te refieres?")
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
 
     def test_preserves_exact_values_and_isolates_profiles_and_restarts(self):

@@ -38,7 +38,6 @@ class Exchange:
 class ObligationDraft:
     at: float
     marker: bytes
-    code: str
     terms: dict
     language: str
 
@@ -114,29 +113,30 @@ class ConversationTurn:
             self._owner._condition.notify_all()
             return True
 
-    def stage_obligation(self, code, terms, language):
+    def stage_obligation(self, terms, language):
         with self._owner._condition:
             if not self._available() or self._cleared or self._now + self._owner._ttl <= self._owner._clock():
                 return None
-            draft = ObligationDraft(self._now, self._marker, code, terms.copy(), language)
+            draft = ObligationDraft(self._now, self._marker, terms.copy(), language)
             self._scope.obligation = draft
             self._owner._condition.notify_all()
             return draft
 
-    def obligation_draft(self, code=None, *, consume=False):
+    def obligation_draft(self, *, for_current_turn=False):
         with self._owner._condition:
             self._owner._prune(self._owner._clock())
             draft = self._scope.obligation
             if not self._open or self._cleared or self._epoch != self._owner._epoch or draft is None:
                 return None
-            if code is None:
+            if for_current_turn:
                 return draft if draft.marker == self._marker else None
-            if draft.code != code:
-                return None
-            if consume:
+            return draft if self._available() and draft.marker == self._scope.previous else None
+
+    def discard_obligation(self, draft):
+        with self._owner._condition:
+            if self._available() and self._scope.obligation is draft:
                 self._scope.obligation = None
                 self._owner._condition.notify_all()
-            return draft
 
 
 class RecentConversation:
@@ -240,6 +240,8 @@ class RecentConversation:
             with self._condition:
                 if view._available():
                     scope.previous = marker
+                    if scope.obligation is not None and scope.obligation.marker != marker:
+                        scope.obligation = None
                 view._open = False
                 scope.completed += 1
                 self._prune(self._clock())
