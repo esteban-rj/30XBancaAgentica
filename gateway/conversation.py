@@ -12,7 +12,7 @@ from .intent import CONTROL, SECRET
 
 
 IDENTIFIER = re.compile(r"[0-9a-f]{64}")
-TOPIC = re.compile(r"(?:balance(?::(?=[A-Z0-9]{2,12}$)(?=[A-Z0-9]*[A-Z])[A-Z0-9]+)?|obligations|usage|demo)")
+TOPIC = re.compile(r"(?:balance(?::(?=[A-Z0-9]{2,12}$)(?=[A-Z0-9]*[A-Z])[A-Z0-9]+)?|obligations|usage)")
 TEXT_LIMIT = 4096
 
 
@@ -35,9 +35,10 @@ class Exchange:
 
 
 @dataclass(frozen=True, repr=False)
-class ObligationDraft:
+class PendingDecision:
     at: float
     marker: bytes
+    kind: str
     terms: dict
     language: str
 
@@ -48,7 +49,7 @@ class Scope:
     issued: int = 0
     completed: int = 0
     previous: bytes | None = None
-    obligation: ObligationDraft | None = None
+    pending: PendingDecision | None = None
 
 
 class ConversationTurn:
@@ -108,40 +109,40 @@ class ConversationTurn:
             if not self._available() or self._cleared:
                 return False
             self._scope.exchanges.clear()
-            self._scope.obligation = None
+            self._scope.pending = None
             self._cleared = True
             self._owner._condition.notify_all()
             return True
 
-    def stage_obligation(self, terms, language):
+    def stage_decision(self, kind, terms, language):
         with self._owner._condition:
             if not self._available() or self._cleared or self._now + self._owner._ttl <= self._owner._clock():
                 return None
-            draft = ObligationDraft(self._now, self._marker, terms.copy(), language)
-            self._scope.obligation = draft
+            draft = PendingDecision(self._now, self._marker, kind, terms.copy(), language)
+            self._scope.pending = draft
             self._owner._condition.notify_all()
             return draft
 
-    def obligation_draft(self, *, for_current_turn=False):
+    def pending_decision(self, *, for_current_turn=False):
         with self._owner._condition:
             self._owner._prune(self._owner._clock())
-            draft = self._scope.obligation
+            draft = self._scope.pending
             if not self._open or self._cleared or self._epoch != self._owner._epoch or draft is None:
                 return None
             if for_current_turn:
                 return draft if draft.marker == self._marker else None
             return draft if self._available() and draft.marker == self._scope.previous else None
 
-    def discard_obligation(self, draft):
+    def discard_decision(self, draft):
         with self._owner._condition:
-            if self._available() and self._scope.obligation is draft:
-                self._scope.obligation = None
+            if self._available() and self._scope.pending is draft:
+                self._scope.pending = None
                 self._owner._condition.notify_all()
 
-    def keep_obligation(self, draft):
+    def keep_decision(self, draft):
         with self._owner._condition:
-            if self._available() and self._scope.obligation is draft:
-                self._scope.obligation = replace(draft, marker=self._marker)
+            if self._available() and self._scope.pending is draft:
+                self._scope.pending = replace(draft, marker=self._marker)
 
 
 class RecentConversation:
@@ -166,9 +167,9 @@ class RecentConversation:
         for key, scope in list(self._scopes.items()):
             while scope.exchanges and scope.exchanges[0].at <= cutoff:
                 scope.exchanges.popleft()
-            if scope.obligation and scope.obligation.at <= cutoff:
-                scope.obligation = None
-            if not scope.exchanges and scope.obligation is None and scope.issued == scope.completed:
+            if scope.pending and scope.pending.at <= cutoff:
+                scope.pending = None
+            if not scope.exchanges and scope.pending is None and scope.issued == scope.completed:
                 del self._scopes[key]
 
     def _sweep(self):
@@ -177,7 +178,7 @@ class RecentConversation:
                 now = self._clock()
                 self._prune(now)
                 oldest = [scope.exchanges[0].at for scope in self._scopes.values() if scope.exchanges]
-                oldest.extend(scope.obligation.at for scope in self._scopes.values() if scope.obligation)
+                oldest.extend(scope.pending.at for scope in self._scopes.values() if scope.pending)
                 if self._seen:
                     oldest.append(next(iter(self._seen.values())))
                 if not oldest:
@@ -195,7 +196,7 @@ class RecentConversation:
                     raise RuntimeError("All conversation scopes are busy.")
                 evicted = self._scopes.pop(oldest)
                 evicted.exchanges.clear()
-                evicted.obligation = None
+                evicted.pending = None
             self._scopes[key] = Scope()
         return self._scopes[key]
 
@@ -209,7 +210,7 @@ class RecentConversation:
             self._epoch += 1
             for scope in self._scopes.values():
                 scope.exchanges.clear()
-                scope.obligation = None
+                scope.pending = None
             self._seen.clear()
             self._suspended_until = now + self._ttl
             return False
@@ -218,6 +219,12 @@ class RecentConversation:
             self._worker = Thread(target=self._sweep, name="conversation-expiry", daemon=True)
             self._worker.start()
         return True
+
+    def busy_or_pending(self, profile, session):
+        with self._condition:
+            self._prune(self._clock())
+            scope = self._scopes.get((profile, session))
+            return scope is not None and (scope.issued != scope.completed or scope.pending is not None)
 
     @contextmanager
     def turn(self, profile, session, turn_id, *, retry=False):
@@ -245,8 +252,8 @@ class RecentConversation:
             with self._condition:
                 if view._available():
                     scope.previous = marker
-                    if scope.obligation is not None and scope.obligation.marker != marker:
-                        scope.obligation = None
+                    if scope.pending is not None and scope.pending.marker != marker:
+                        scope.pending = None
                 view._open = False
                 scope.completed += 1
                 self._prune(self._clock())

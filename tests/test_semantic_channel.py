@@ -24,10 +24,8 @@ class SemanticChannelTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "gateway"
         self.ledger = Ledger(self.path)
-        self.bank = Mock()
-        self.bank.state.return_value = {"currency": "COP", "balance": 12000, "available_budget": 1800}
         self.wa, self.speech, self.speaker, self.relay, self.model = (Mock() for i in range(5))
-        self.channel = Channel(self.ledger, self.bank, self.wa, "https://bank.invalid", transcriber=self.speech,
+        self.channel = Channel(self.ledger, self.wa, transcriber=self.speech,
                                speaker=self.speaker, connector=self.relay, interpreter=self.model)
         self.digest = pairing_digest(OWNER, secrets.token_urlsafe(32))
         self.relay.read.return_value = ROWS
@@ -45,11 +43,11 @@ class SemanticChannelTests(unittest.TestCase):
     def connect(self):
         self.text("conecta belo " + self.digest, "connect")
 
-    def test_help_introduces_the_agent_in_the_language_of_text_or_voice(self):
+    def test_greetings_ask_what_is_needed_in_the_language_of_text_or_voice(self):
         self.connect()
         cases = (
-            ("es", self.text, "¡Hola! ¿Me cuentas quién eres y qué haces?", r"(?i)\b(?:soy|me llamo)\b"),
-            ("en", self.voice, "Hey there, could you introduce yourself?", r"(?i)\b(?:I am|I['’]m|my name is)\b"),
+            ("es", self.text, "¡Hola!", "¿Qué necesitas?"),
+            ("en", self.voice, "Hey there", "What do you need?"),
         )
         for language, deliver, original, introduction in cases:
             with self.subTest(language=language):
@@ -57,12 +55,9 @@ class SemanticChannelTests(unittest.TestCase):
                 self.model.interpret.return_value = intent("help", language=language)
                 reply = deliver(original, "intro-" + language)
                 self.model.interpret.assert_called_once_with(original)
-                self.assertRegex(reply, introduction)
-                self.assertIn("30X Agentic Banking", reply)
-                self.assertRegex(reply, r"(?i)\bbelo\b")
+                self.assertEqual(reply, introduction)
                 self.wa.send.assert_called_with(OWNER, reply)
         self.speech.transcribe.assert_called_once()
-        self.assertFalse(self.bank.mock_calls)
         self.assertFalse(self.relay.mock_calls)
 
     def test_text_and_transcript_use_one_interpreter_and_exact_denomination(self):
@@ -81,7 +76,6 @@ class SemanticChannelTests(unittest.TestCase):
         self.assertEqual(self.relay.read.call_count, 4)
         self.assertEqual(self.model.interpret.call_count, 4)
         self.speaker.synthesize.assert_not_called()
-        self.bank.state.assert_not_called()
         self.model.interpret.return_value = intent("list_balances")
         self.assertIn("USDC 12.31", self.text("saldo", "all"))
         self.model.interpret.assert_called_with("saldo")
@@ -102,10 +96,9 @@ class SemanticChannelTests(unittest.TestCase):
             self.text("Dime qué puedo hacer con mi cuenta", str(i))
         self.model.interpret.side_effect = TimeoutError()
         self.assertIn("Vuelve a intentarlo", self.text("saldo", "timeout"))
-        self.assertFalse(self.bank.mock_calls)
         self.relay.read.assert_not_called()
 
-    def test_controls_credentials_and_explicit_written_proposal_are_local(self):
+    def test_controls_and_credentials_are_local(self):
         self.connect()
         for i, command in enumerate(("vincula", "link abc123", "envié vincula codigo-654321", "conecta-belo: una-clave",
                                      "te copio " + self.digest, "000 123", "mi contraseña es privada",
@@ -115,33 +108,10 @@ class SemanticChannelTests(unittest.TestCase):
         self.text("saldo", "foreign", OTHER)
         self.model.interpret.assert_not_called()
         self.relay.read.assert_not_called()
-        self.bank.propose.return_value = {"id": "op-1", "payee": "Luz", "currency": "COP", "amount": 95000, "status": "pending"}
-        self.text("paga Luz COP 95.000", "exact")
-        self.bank.propose.assert_called_once()
-        self.model.interpret.assert_not_called()
-        self.model.interpret.return_value = intent("payment")
-        self.assertIn("beneficiario", self.voice("paga Luz COP 95.000", "spoken-payment"))
-        self.assertIn("beneficiario", self.text("¿Podrías encargarte del recibo?", "natural-payment"))
-        self.bank.propose.assert_called_once()
-
-    def test_status_uses_only_a_literal_reference_in_the_current_request(self):
-        self.bank.status.return_value = None
-        self.model.interpret.return_value = intent("status", reference="op-12")
-        self.text("¿Cómo va el trámite op-120?", "substring")
-        self.bank.status.assert_not_called()
-        self.text("¿Cómo va el trámite op-12?", "matched")
-        self.bank.status.assert_called_once_with("op-12")
-        ref = "3456abcd" * 4
-        self.model.interpret.return_value = intent("status", reference="provided-operation-reference")
-        self.text("Consulta el estado de " + ref, "opaque")
-        self.bank.status.assert_called_with(ref)
-        self.assertNotIn(ref, self.model.interpret.call_args.args[0])
-
     def test_unconnected_budget_and_gated_unsupported_requests(self):
         self.model.interpret.return_value = intent("asset_balance", "1INCH")
         self.assertIn("vincula", self.text("¿Tengo algo de este activo?", "connect-first"))
         self.relay.read.assert_not_called()
-        self.bank.state.assert_not_called()
         self.connect()
         self.model.interpret.return_value = intent("asset_balance", "ETH")
         self.text("Convierte todo mi saldo a euros", "quote")
@@ -150,8 +120,8 @@ class SemanticChannelTests(unittest.TestCase):
         self.relay.read.assert_not_called()
         self.model.interpret.return_value = intent("budget")
         reply = self.voice("Ya no recuerdo cuánto puedo pagar este mes", "budget")
-        self.assertIn("Presupuesto de prueba", reply)
         self.assertNotIn("12.000", reply)
+        self.relay.read.assert_not_called()
 
     def test_retry_and_legacy_pending_markers_never_persist_real_amounts(self):
         self.connect()

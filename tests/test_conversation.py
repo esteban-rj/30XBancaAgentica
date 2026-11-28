@@ -58,12 +58,12 @@ class RecentConversationTests(unittest.TestCase):
     def test_each_exchange_expires_individually_including_active_views(self):
         self.record("old", "usage")
         self.now += 1200
-        self.record("new", "demo")
+        self.record("new", "obligations")
         with self.turn("ask") as view:
             self.assertEqual(len(view.messages()), 4)
             self.now += 600
             self.assertEqual(view.messages()[0]["content"], "Question new")
-            self.assertEqual(view.last_topic, "demo")
+            self.assertEqual(view.last_topic, "obligations")
             self.now += 1200
             self.assertFalse(view.messages())
             self.assertIsNone(view.last_topic)
@@ -71,7 +71,7 @@ class RecentConversationTests(unittest.TestCase):
 
     def test_duplicates_and_old_clears_neither_read_nor_restore_forgotten_content(self):
         self.record("a", "usage")
-        self.record("b", "demo")
+        self.record("b", "obligations")
         with self.turn("a") as duplicate:
             self.assertTrue(duplicate.duplicate)
             self.assertFalse(duplicate.messages())
@@ -95,7 +95,7 @@ class RecentConversationTests(unittest.TestCase):
     def test_retry_recovers_only_its_original_prefix_and_never_recovers_cleared_history(self):
         self.record("list", "obligations")
         self.record("second", "balance")
-        self.record("later", "demo")
+        self.record("later", "obligations")
         for flag in (False, True):
             with self.turn("second", retry=flag) as repeat:
                 self.assertTrue(repeat.duplicate)
@@ -106,7 +106,7 @@ class RecentConversationTests(unittest.TestCase):
         with self.turn("skipped"):
             pass
         self.record("after-gap", "usage")
-        self.record("newer", "demo")
+        self.record("newer", "obligations")
         with self.turn("after-gap", retry=True) as gap:
             self.assertEqual(gap.messages()[-1]["content"], "Answer later")
             self.assertIsNone(gap.last_topic)
@@ -128,7 +128,7 @@ class RecentConversationTests(unittest.TestCase):
             self.assertFalse(evicted.messages())
             self.assertIsNone(evicted.last_topic)
         self.now += 1800
-        self.record("fresh", "demo")
+        self.record("fresh", "obligations")
         for name in ("early", "never-seen"):
             with self.turn(name, retry=True) as replay:
                 self.assertTrue(replay.duplicate)
@@ -138,7 +138,7 @@ class RecentConversationTests(unittest.TestCase):
                 self.assertFalse(replay.remember("replayed", "replayed"))
         with self.turn("after") as fresh:
             self.assertEqual([m["content"] for m in fresh.messages()], ["Question fresh", "Answer fresh"])
-            self.assertEqual(fresh.last_topic, "demo")
+            self.assertEqual(fresh.last_topic, "obligations")
 
     def test_same_scope_serializes_another_scope_proceeds_and_retries_do_not_read_newer_turns(self):
         attempted = Event()

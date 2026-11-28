@@ -213,6 +213,20 @@ class FinancialMemory:
                     currency TEXT NOT NULL, due_date TEXT, recurrence TEXT, PRIMARY KEY(profile,id)
                 );
                 CREATE TABLE IF NOT EXISTS learning (profile TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS income_preferences (
+                    profile TEXT PRIMARY KEY, scope TEXT NOT NULL, since TEXT NOT NULL,
+                    through TEXT, page INTEGER NOT NULL, share INTEGER, language TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS income_questions (
+                    profile TEXT NOT NULL, event TEXT NOT NULL, turn TEXT NOT NULL,
+                    share INTEGER, language TEXT NOT NULL, through TEXT NOT NULL, page INTEGER NOT NULL,
+                    delivered INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(profile,event), UNIQUE(profile,turn)
+                );
+                CREATE TABLE IF NOT EXISTS income_followups (
+                    profile TEXT PRIMARY KEY, asked_turn TEXT NOT NULL, expires REAL NOT NULL, language TEXT NOT NULL,
+                    response_turn TEXT, decision TEXT, response_fingerprint TEXT
+                );
                 CREATE TABLE IF NOT EXISTS usage_counts (
                     profile TEXT NOT NULL, category TEXT NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(profile,category)
                 );
@@ -308,6 +322,9 @@ class FinancialMemory:
             db.execute("DELETE FROM learning WHERE profile=?", (self.profile,))
             db.execute("DELETE FROM usage_counts WHERE profile=?", (self.profile,))
             if name == "forget_memory":
+                db.execute("DELETE FROM income_followups WHERE profile=?", (self.profile,))
+                db.execute("DELETE FROM income_preferences WHERE profile=?", (self.profile,))
+                db.execute("DELETE FROM income_questions WHERE profile=?", (self.profile,))
                 db.execute("DELETE FROM obligations WHERE profile=?", (self.profile,))
                 self.redact(db, "1")
                 outcome = {"forgotten": True}

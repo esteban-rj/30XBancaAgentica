@@ -40,10 +40,10 @@ class BelocitoTests(unittest.TestCase):
         self.belo = tool_owner("account.balances", data={"balances": [
             {"currency": "ETH", "amount": "654.78"}, {"currency": "BTC", "amount": "0.054321999"}]})
         self.memory = tool_owner("list_obligations", data={"obligations": []})
-        self.demo = tool_owner("demo_budget", "demo_wallet_balance")
+        self.linked = tool_owner()
 
     def ask(self, text, call, binding=BINDING):
-        return respond(text, binding, PROFILE, TURN, call=call, belo=self.belo, memory=self.memory, demo=self.demo)
+        return respond(text, binding, PROFILE, TURN, call=call, belo=self.belo, memory=self.memory, linked=self.linked)
 
     def test_actual_tool_envelope_and_only_selected_result_reaches_sender(self):
         def model(**request):
@@ -66,35 +66,35 @@ class BelocitoTests(unittest.TestCase):
             result = self.ask("¿Cuál es mi saldo de Bitcoin?", model)
         self.assertEqual(result, "Tu saldo es BTC 0.054321999.")
         self.belo.call.assert_called_once_with("account.balances", {})
-        self.demo.legacy_available.assert_not_called()
+        self.linked.legacy_available.assert_not_called()
         self.assertEqual(json.loads(audit.getvalue()), {"event": "belo_direct_read", "count": 1})
 
     def test_migration_transport_only_after_failed_bound_discovery(self):
         self.belo.tools.return_value = []
-        self.demo.legacy_available.return_value = True
-        self.demo.call.return_value = {"balances": [{"currency": "BTC", "amount": "0"}]}
-        tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.demo)
+        self.linked.legacy_available.return_value = True
+        self.linked.call.return_value = {"balances": [{"currency": "BTC", "amount": "0"}]}
+        tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.linked)
         with redirect_stdout(io.StringIO()) as audit:
             evidence = tools.run(PRIOR_CONNECTOR, {"scope": "assets", "assets": ["BTC"]})
         self.assertEqual(tools.finish(evidence["display"]), "BTC 0")
         self.assertEqual(json.loads(audit.getvalue())["event"], "belo_connector_read")
-        self.demo.call.assert_called_once_with(PRIOR_CONNECTOR, {})
-        self.demo.legacy_available.reset_mock()
-        self.assertNotIn(PRIOR_CONNECTOR, TurnTools("hello", "", self.belo, self.memory, self.demo).routes)
-        self.demo.legacy_available.assert_not_called()
+        self.linked.call.assert_called_once_with(PRIOR_CONNECTOR, {})
+        self.linked.legacy_available.reset_mock()
+        self.assertNotIn(PRIOR_CONNECTOR, TurnTools("hello", "", self.belo, self.memory, self.linked).routes)
+        self.linked.legacy_available.assert_not_called()
 
     def test_missing_offline_and_unsupported_reads_cannot_create_numbers(self):
-        tools = TurnTools("show my LTC", BINDING, self.belo, self.memory, self.demo)
+        tools = TurnTools("show my LTC", BINDING, self.belo, self.memory, self.linked)
         with redirect_stdout(io.StringIO()):
             evidence = tools.run("account_balances", {"scope": "assets", "assets": ["LTC"]})
         self.assertEqual(evidence["status"], "not_reported")
         self.assertEqual(tools.finish("You have zero LTC."), "LTC · Sin dato en belo / Not reported by belo")
         self.belo.call.side_effect = OSError("fixture unavailable")
-        tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.demo)
+        tools = TurnTools("my bitcoin balance", BINDING, self.belo, self.memory, self.linked)
         self.assertIn("error", tools.run("account_balances", {"scope": "assets", "assets": ["BTC"]}))
         self.assertNotIn("BTC 100", tools.finish("Your balance is BTC 100."))
         self.assertIn("error", tools.run("unknown_payment_tool", {"amount": 10}))
-        self.demo.call.assert_not_called()
+        self.linked.call.assert_not_called()
 
     def test_malformed_or_implicit_scope_never_calls_the_provider(self):
         examples = ({}, {"currency": None}, {"scope": "all"}, {"scope": "assets", "assets": []},
@@ -105,7 +105,7 @@ class BelocitoTests(unittest.TestCase):
                     {"scope": "assets", "assets": ["A" + str(i) for i in range(41)]})
         for args in examples:
             with self.subTest(args=args):
-                tools = TurnTools("¿Y la otra?", BINDING, self.belo, self.memory, self.demo)
+                tools = TurnTools("¿Y la otra?", BINDING, self.belo, self.memory, self.linked)
                 self.assertIn("error", tools.run("account_balances", args))
                 self.assertNotIn("654.78", tools.finish("ETH 654.78"))
         self.belo.call.assert_not_called()
@@ -114,7 +114,7 @@ class BelocitoTests(unittest.TestCase):
         self.belo.call.return_value = {"balances": [{"currency": "A9Z", "amount": "0.0031"},
                                                     {"currency": "ETH", "amount": "654.78"}]}
         tools = TurnTools("La que te comenté y la de la semana pasada", BINDING,
-                          self.belo, self.memory, self.demo)
+                          self.belo, self.memory, self.linked)
         with redirect_stdout(io.StringIO()):
             evidence = tools.run("account_balances", {"scope": "assets", "assets": ["M7Q", "A9Z"]})
         self.assertEqual(evidence["status"], "partially_reported")
@@ -142,7 +142,7 @@ class BelocitoTests(unittest.TestCase):
         self.belo.tools.return_value.extend(tool_owner("transfer", "withdraw").tools())
         for binding in ("", BINDING):
             with self.subTest(binding=binding):
-                tools = TurnTools("Muéstrame lo mío", binding, self.belo, self.memory, self.demo)
+                tools = TurnTools("Muéstrame lo mío", binding, self.belo, self.memory, self.linked)
                 names = {spec["function"]["name"] for spec in tools.specs}
                 self.assertEqual("account_balances" in names, bool(binding))
                 for name in ("transfer", "withdraw", "approve", "linked_connector_balances"):
@@ -155,8 +155,8 @@ class BelocitoTests(unittest.TestCase):
         forbidden = ("belo_confirm_transfer", "belo_confirm_swap", "belo_confirm_pix_payout", "belo_accept_pix_payout_terms")
         expanded = set(forbidden) | BELO_ACCOUNT_READS | BELO_PREVIEWS
         self.belo.tools.return_value.extend(tool_owner(*expanded).tools())
-        self.assertFalse(expanded.intersection(TurnTools("Hola", "", self.belo, self.memory, self.demo).routes))
-        tools = TurnTools("Hola", BINDING, self.belo, self.memory, self.demo)
+        self.assertFalse(expanded.intersection(TurnTools("Hola", "", self.belo, self.memory, self.linked).routes))
+        tools = TurnTools("Hola", BINDING, self.belo, self.memory, self.linked)
         self.assertTrue((BELO_ACCOUNT_READS | BELO_PREVIEWS) <= tools.routes.keys())
         self.assertFalse(set(forbidden).intersection(tools.routes))
         for name in forbidden:
@@ -220,7 +220,7 @@ class BelocitoTests(unittest.TestCase):
 
         with patch("banking.hermes_mcp.BeloSession", return_value=owner) as client:
             result = respond(text, BINDING, PROFILE, TURN, private_reference=private,
-                             call=model, memory=self.memory, demo=self.demo)
+                             call=model, memory=self.memory, linked=self.linked)
         self.assertEqual(result, "Movimiento en proceso.")
         client.assert_called_once_with(BINDING, turn=TURN, private_reference=private)
         owner.call.assert_called_once_with(name, {"transactionId": alias})
@@ -251,26 +251,36 @@ class BelocitoTests(unittest.TestCase):
         self.memory.call.assert_called_once_with("usage_summary", {})
         self.belo.call.assert_not_called()
 
-    def test_demo_balances_are_identified_as_synthetic(self):
-        self.demo.call.return_value = {"source": "synthetic_demo_wallet", "currency": "COP", "balance": 42}
-        def model(**request):
-            if request["messages"][-1]["role"] == "user":
-                return tool_stream("demo_wallet_balance", {})
-            return Stream(chunk("COP 42", "stop"))
-        self.assertEqual(self.ask("¿Y en la billetera ficticia?", model), "Demo · COP 42")
-        self.belo.call.assert_not_called()
-
     def test_no_model_tool_request_means_no_data_read(self):
         response = "Claro, pasemos a otro tema."
         self.assertEqual(self.ask("Dejemos lo mío tranquilo.", lambda **kwargs: Stream(chunk(response, "stop"))), response)
         self.belo.call.assert_not_called()
         self.memory.call.assert_not_called()
 
+    def test_collection_instructions_never_issue_a_payment_or_an_address(self):
+        answer = self.ask("¿Me generas un enlace para que alguien me pague?", lambda **request:
+                          tool_stream("belopay_collection_help", {"language": "es"}))
+        self.assertIn("belopay → Cobrar", answer)
+        self.assertNotIn("http", answer)
+        self.belo.call.assert_not_called()
+
+    def test_retired_wallet_has_no_tools_or_figures(self):
+        tools = TurnTools("saldo de prueba", BINDING, self.belo, self.memory, self.linked)
+        self.assertNotIn("demo_wallet_balance", tools.routes)
+        self.assertIn("error", tools.run("demo_wallet_balance", {}))
+        self.assertNotIn("300000", tools.finish("Saldo: COP 300000"))
+        self.linked.call.assert_not_called()
+
+    def test_rate_and_performance_claims_need_a_verified_observation(self):
+        tools = TurnTools("¿A cuánto está?", BINDING, self.belo, self.memory, self.linked)
+        for claim in ("Bitcoin subió 9,5%", "The exchange rate is 1.37"):
+            self.assertNotEqual(claim, tools.finish(claim))
+
     def test_identity_and_unverified_balance_after_obligation_read(self):
-        reply = "I’m BELOCITO, the 30X assistant. I can check your balance."
+        reply = "I’m BELOCITO. What do you need?"
         self.assertEqual(self.ask("Who are you?", lambda **kwargs: Stream(chunk(reply, "stop"))), reply)
         self.memory.call.return_value = {"obligations": [{"label": "Rent", "currency": "COP", "amount": "120"}]}
-        tools = TurnTools("Review my bills", BINDING, self.belo, self.memory, self.demo)
+        tools = TurnTools("Review my bills", BINDING, self.belo, self.memory, self.linked)
         tools.run("list_obligations", {})
         result = tools.finish("Your real balance is BTC 9000.")
         self.assertIn("COP 120", result)

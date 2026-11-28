@@ -18,6 +18,13 @@ class GatewayState:
     delivery: Optional[dict]
     check: Callable = lambda: None
 
+    def record_activity(self, timestamp, now):
+        self.binding["activity"] = (self.binding.get("activity") or 0) + 1
+        if isinstance(timestamp, str) and re.fullmatch(r"[1-9][0-9]{0,10}", timestamp):
+            sent = int(timestamp)
+            if now - 86400 < sent <= now:
+                self.binding["user_message_at"] = max(sent, self.binding.get("user_message_at") or 0)
+
     def revoke(self):
         self.binding = {"generation": self.binding.get("generation", 0) + 1}
 
@@ -25,6 +32,7 @@ class GatewayState:
         if digest != self.binding.get("belo_connector"):
             self.binding["belo_connector"] = digest
             self.binding.pop("legacy_connector", None)
+            self.binding.pop("income_turn", None)
             self.binding["generation"] = self.binding.get("generation", 0) + 1
 
     def redeem(self, sender, code, now):
@@ -77,6 +85,16 @@ class Ledger(BindingStore):
                 if table == "binding" and "legacy_connector" not in columns:
                     db.execute("ALTER TABLE binding ADD COLUMN legacy_connector TEXT")
                     db.execute("UPDATE binding SET legacy_connector=belo_connector WHERE sender IS NOT NULL")
+                if table == "binding":
+                    for field in ("activity", "user_message_at", "next_income_poll"):
+                        if field not in columns:
+                            db.execute(f"ALTER TABLE binding ADD COLUMN {field} INTEGER")
+                    if "income_turn" not in columns:
+                        db.execute("ALTER TABLE binding ADD COLUMN income_turn TEXT")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                db.execute("""UPDATE deliveries SET reply=NULL WHERE reply IS NOT NULL
+                           AND instr(reply, ?) != 1 AND instr(reply, ?) != 1""", ("\0belocito.", "\0belo."))
+                db.execute("PRAGMA user_version=1")
             db.execute("UPDATE binding SET agent_profile=lower(hex(randomblob(32))) WHERE sender IS NOT NULL AND agent_profile IS NULL")
             db.execute("INSERT OR IGNORE INTO binding(singleton) VALUES(1)")
 
@@ -85,15 +103,17 @@ class Ledger(BindingStore):
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
-            binding = dict(db.execute("SELECT sender,invite,digest,expires,generation,belo_connector,agent_profile,legacy_connector FROM binding").fetchone())
+            binding = dict(db.execute("SELECT * FROM binding").fetchone())
+            binding.pop("singleton")
             row = db.execute("SELECT sender,reply,generation FROM deliveries WHERE message_id=?", (message_id,)).fetchone()
             delivery = dict(row) if row else None
             state = GatewayState(binding.copy(), delivery.copy() if delivery else None)
             yield state
             if state.binding != binding:
-                fields = ("sender", "invite", "digest", "expires", "generation", "belo_connector", "agent_profile", "legacy_connector")
-                db.execute("UPDATE binding SET sender=?,invite=?,digest=?,expires=?,generation=?,belo_connector=?,agent_profile=?,legacy_connector=?",
-                           [state.binding.get(field) for field in fields])
+                fields = ("sender", "invite", "digest", "expires", "generation", "belo_connector", "agent_profile",
+                          "legacy_connector", "activity", "user_message_at", "next_income_poll", "income_turn")
+                assignments = ",".join(f"{field}=?" for field in fields)
+                db.execute(f"UPDATE binding SET {assignments}", [state.binding.get(field) for field in fields])
                 if state.binding["generation"] != binding["generation"]:
                     db.execute("UPDATE deliveries SET reply=NULL WHERE reply IS NOT NULL")
             if state.delivery != delivery:

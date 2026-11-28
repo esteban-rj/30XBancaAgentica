@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from gateway.channel import Channel
-from gateway.clients import BankAPI, WhatsApp
+from gateway.clients import WhatsApp
 from gateway.sol import SolSpeaker, SolTranscriber
 from gateway.store import Ledger
 
@@ -30,13 +30,11 @@ class VoiceReplyTests(unittest.TestCase):
     def test_text_survives_optional_voice_delivery_failure_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Ledger(Path(tmp) / "state")
-            bank = Mock(spec_set=BankAPI)
-            bank.state.return_value = {"currency": "COP", "balance": 300000, "available_budget": 120000}
             wa = Mock(spec_set=WhatsApp)
             speech = Mock()
             speech.transcribe.return_value = "saldo"
             speaker = Mock()
-            channel = Channel(store, bank, wa, "http://127.0.0.1:8080", speech, speaker)
+            channel = Channel(store, wa, speech, speaker)
             voice = {"from": SENDER, "id": "voice", "type": "audio", "audio": {"id": "15", "mime_type": "audio/ogg"}}
             channel.handle(dict(voice, id="unlinked"))
             speaker.synthesize.assert_not_called()
@@ -47,10 +45,9 @@ class VoiceReplyTests(unittest.TestCase):
             channel.handle(voice)
             wa.send.assert_called_once()
             reply = wa.send.call_args.args[1]
-            self.assertIn("Saldo de la billetera de prueba: COP 300.000", reply)
+            self.assertIn("vincula tu cuenta", reply)
             speaker.synthesize.assert_called_once_with(reply)
             wa.send_voice.assert_called_once()
-            bank.propose.assert_not_called()
 
     def test_meta_voice_upload_and_send_use_generated_audio_and_returned_id(self):
         transport = Mock(side_effect=[{"id": "456"}, {"messages": [{"id": "wamid.out"}]}])

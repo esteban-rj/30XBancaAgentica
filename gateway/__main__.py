@@ -9,10 +9,12 @@ from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .channel import Channel, Ledger, Webhook
-from .clients import BankAPI, BelocitoClient, Hermes, HermesIntentClient, WhatsApp
+from .channel import Channel, Webhook
+from .store import Ledger
+from .clients import BelocitoClient, Hermes, HermesIntentClient, WhatsApp
 from .connector import POLL, RESULT, connector_bearer
-from .demo_tools import DEMO_PATH
+from .linked_balances import LINKED_BALANCES_PATH
+from .notifications import income_worker
 from .openai_speech import OpenAIDirectTranscriber
 from .sol import SolSpeaker, SolTranscriber
 
@@ -49,16 +51,16 @@ def handler_for(webhook):
 
         def do_POST(self):
             connector_request = self.path in (POLL, RESULT)
-            demo_read = self.path == DEMO_PATH
-            if not (connector_request or demo_read) and urlsplit(self.path).path != "/whatsapp/webhook":
+            linked_read = self.path == LINKED_BALANCES_PATH
+            if not (connector_request or linked_read) and urlsplit(self.path).path != "/whatsapp/webhook":
                 return self.respond(404, "Not found")
             limit = MAX_BODY
-            if connector_request or demo_read:
+            if connector_request or linked_read:
                 if webhook.channel is None:
                     return self.respond(503, "WhatsApp gateway setup is incomplete")
                 authorization = self.headers.get_all("Authorization", [])
                 header = authorization[0] if len(authorization) == 1 else ""
-                if demo_read:
+                if linked_read:
                     match = re.fullmatch(r"Bearer ([0-9a-f]{64})", header)
                     bearer = match[1] if match else None
                 else:
@@ -80,14 +82,14 @@ def handler_for(webhook):
             body = self.rfile.read(length)
             if len(body) != length:
                 return self.respond(400, "Incomplete body")
-            if connector_request or demo_read:
+            if connector_request or linked_read:
                 try:
                     data = json.loads(body)
                 except (ValueError, UnicodeError, RecursionError):
                     return self.respond(400, "Invalid JSON")
                 try:
-                    if demo_read:
-                        code, result = webhook.channel.demo_reads.read(bearer, data)
+                    if linked_read:
+                        code, result = webhook.channel.linked_balances.read(bearer, data)
                     else:
                         code, result = webhook.channel.connector.exchange(self.path, bearer, data)
                 except (OSError, HTTPException, ValueError):
@@ -119,7 +121,6 @@ def configure_webhook(ledger, stack):
             raise ValueError("Configure the Meta phone ID, API version, access token and app secret.")
         return Webhook(secret, verify, phone, None, setup_mode=True, audit=audit)
     whatsapp = WhatsApp(phone, token, version, audit=audit)
-    bank = BankAPI(os.environ["BANK_API_URL"], os.environ["BANK_SERVICE_TOKEN"])
     provider = os.getenv("GATEWAY_STT_PROVIDER", "")
     if setup and provider in ("", "auto"):
         provider = "openai-direct" if os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip() else "off"
@@ -147,7 +148,7 @@ def configure_webhook(ledger, stack):
     interpreter = HermesIntentClient(intent_url, audit=audit) if intent_url else None
     agent_url = os.getenv("HERMES_AGENT_URL")
     agent = BelocitoClient(agent_url, audit=audit) if agent_url else None
-    channel = Channel(ledger, bank, whatsapp, os.environ["BANK_PUBLIC_URL"], transcriber, speaker,
+    channel = Channel(ledger, whatsapp, transcriber, speaker,
                       interpreter=interpreter, agent=agent)
     return Webhook(secret, verify, phone, channel, audit=audit)
 
@@ -189,6 +190,8 @@ def main():
         webhook = configure_webhook(ledger, stack)
         address = (os.getenv("GATEWAY_HOST", "127.0.0.1"), int(os.getenv("GATEWAY_PORT", "8081")))
         server = stack.enter_context(ThreadingHTTPServer(address, handler_for(webhook)))
+        if webhook.channel and webhook.channel.agent:
+            stack.enter_context(income_worker(webhook.channel))
         server.serve_forever()
 
 

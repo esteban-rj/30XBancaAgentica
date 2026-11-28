@@ -15,15 +15,12 @@ services:
     build:
       context: .
       target: local
-    command: [python, -m, banking.server, --db, /data/wallet.sqlite3, --port, "8080"]
+    command: [python, -m, banking.server, --db, /data/belo-decisions.sqlite3, --host, 0.0.0.0, --port, "8080"]
     environment:
-      BANK_LOCAL_COMPOSE: "1"
-      BANK_BELO_APPROVALS: "1"
       BANK_OWNER_SECRET: ${BANK_OWNER_SECRET:?Run the local setup first}
-      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
     ports: ["127.0.0.1:8080:8080"]
     volumes: [wallet:/data, gateway:/gateway-data:ro, belo_approvals:/run/belo-approvals:ro]
-    networks: [wallet]
+    networks: [owner]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
       interval: 5s
@@ -40,9 +37,6 @@ services:
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: "8081"
       GATEWAY_DB: /data/gateway.sqlite3
-      BANK_API_URL: http://payments:8080
-      BANK_PUBLIC_URL: http://127.0.0.1:8080
-      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
       WHATSAPP_CLOUD_VERIFY_TOKEN: ${WHATSAPP_CLOUD_VERIFY_TOKEN:?Run the local setup first}
       WHATSAPP_CLOUD_APP_SECRET: ${WHATSAPP_CLOUD_APP_SECRET:-}
       WHATSAPP_CLOUD_PHONE_NUMBER_ID: ${WHATSAPP_CLOUD_PHONE_NUMBER_ID:-}
@@ -53,9 +47,8 @@ services:
       HERMES_AGENT_URL: http://hermes:8090
     ports: ["127.0.0.1:8081:8081"]
     volumes: [gateway:/data]
-    networks: [wallet, connector, origin, intent]
+    networks: [connector, origin, intent]
     depends_on:
-      payments: {condition: service_healthy}
       hermes: {condition: service_healthy}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
@@ -129,7 +122,7 @@ services:
       gateway: {condition: service_healthy}
 
 networks:
-  wallet: {}
+  owner: {internal: true}
   connector: {}
   origin: {internal: true}
   edge: {}

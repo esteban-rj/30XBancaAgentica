@@ -9,6 +9,7 @@ from uuid import UUID
 from . import belo
 from .belo_capabilities import CAPABILITIES, PREVIEWS, arguments_for, descriptor, preview_details, render_read
 from .belo_oauth import EXPANDED_SCOPES, SCOPE
+from .income import HISTORY, income_page, income_share
 
 
 CONFIRMS = {
@@ -99,6 +100,13 @@ class ExpandedBelo:
 
     def agent_request(self, message):
         self.check_expiry()
+        if message.get("op") in ("income_available", "income_page", "income_share"):
+            available = self.available.get(HISTORY) == "read"
+            if message == {"op": "income_available"}:
+                return {"available": available}
+            if not available or message.get("op") == "income_available":
+                raise ValueError("Deposit history unavailable.")
+            return income_page(self.token, message) if message["op"] == "income_page" else income_share(self.token, message)
         if message == {"op": "tools"}:
             return {"tools": [{"name": self.balance, "description": "Read available balances for the linked belo account.",
                                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},

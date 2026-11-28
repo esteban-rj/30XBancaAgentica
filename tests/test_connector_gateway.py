@@ -33,12 +33,10 @@ class ConnectorTests(unittest.TestCase):
         self.db = Path(directory.name) / "wallet.sqlite"
         self.ledger = Ledger(self.db)
         self.relay = BalanceConnector(timeout=2)
-        self.bank = Mock()
-        self.bank.state.return_value = {"currency": "COP", "balance": 300000, "available_budget": 120000}
         self.wa = Mock()
         self.hermes = Mock()
         self.speaker = Mock()
-        self.channel = Channel(self.ledger, self.bank, self.wa, "https://example.org", transcriber=self.hermes,
+        self.channel = Channel(self.ledger, self.wa, transcriber=self.hermes,
                                speaker=self.speaker, connector=self.relay)
         self.bearer = secrets.token_urlsafe(32)
         self.digest = pairing_digest(SENDER, self.bearer)
@@ -98,8 +96,8 @@ class ConnectorTests(unittest.TestCase):
         self.text("saldo", "read")
         self.wa.send.assert_not_called()
         self.assertEqual(self.relay.exchange(RESULT, self.bearer, {"id": pending, "balances": BALANCES})[0], 409)
-        self.text("saldo", "demo-again")
-        self.assertIn("de prueba", self.wa.send.call_args.args[1])
+        self.text("saldo", "disconnected-read")
+        self.assertIn("vincula tu cuenta", self.wa.send.call_args.args[1])
 
     def test_read_only_voice_uses_same_sender_and_never_synthesizes_the_balance(self):
         self.connect()
@@ -117,7 +115,6 @@ class ConnectorTests(unittest.TestCase):
         request.result(timeout=2)
         self.wa.send.assert_called_with(SENDER, "Saldo de tu cuenta de belo:\nUSD 123.45")
         self.speaker.synthesize.assert_not_called()
-        self.assertEqual(self.bank.mock_calls, [])
         self.wa.send.reset_mock()
         self.channel.handle(voice)
         self.wa.send.assert_not_called()
@@ -146,7 +143,6 @@ class ConnectorTests(unittest.TestCase):
                 self.wa.send_voice.assert_not_called()
         self.hermes.transcribe.assert_called_once()
         self.speaker.synthesize.assert_not_called()
-        self.assertEqual(self.bank.mock_calls, [])
 
     def test_btc_zero_missing_and_offline_are_distinct(self):
         self.connect()
@@ -166,7 +162,6 @@ class ConnectorTests(unittest.TestCase):
                     self.assertNotIn("BTC 0", reply)
                 if rows is None:
                     self.assertNotIn("devolvió", reply)
-        self.assertEqual(self.bank.mock_calls, [])
 
     def test_btc_pending_delivery_reloads_only_the_asset_request(self):
         self.connect()
@@ -212,25 +207,18 @@ class ConnectorTests(unittest.TestCase):
                     self.wa.send.assert_called_once()
                     self.assertNotIn("Saldo de tu cuenta de belo", self.wa.send.call_args.args[1])
             read.assert_not_called()
-            self.assertEqual(self.bank.mock_calls, [])
 
-    def test_unavailable_or_slow_mac_keeps_real_and_demo_amounts_apart(self):
+    def test_unavailable_or_slow_mac_reports_unavailable(self):
         self.connect()
         self.relay.timeout = 0.02
         self.text("saldo", "timeout")
         self.assertIn("No pude consultar", self.wa.send.call_args.args[1])
-        self.bank.state.assert_not_called()
         self.relay.timeout = 2
         delivery = self.executor.submit(self.text, "balance", "offline")
         pending = self.active_id(lambda: self.relay.exchange(POLL, self.bearer, {}))
         self.assertEqual(self.relay.exchange(RESULT, self.bearer, {"id": pending, "unavailable": True})[0], 200)
         delivery.result(timeout=2)
         self.assertIn("unavailable", self.wa.send.call_args.args[1])
-        self.assertEqual(self.bank.mock_calls, [])
-        self.text("presupuesto", "budget")
-        self.assertIn("Presupuesto de prueba", self.wa.send.call_args.args[1])
-        self.assertNotIn("300.000", self.wa.send.call_args.args[1])
-
     def test_only_current_sender_can_bind_and_a_copied_code_cannot_read_for_another_sender(self):
         self.pair()
         self.text("conecta belo " + self.digest, "other", OTHER)
@@ -251,7 +239,6 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(self.relay.exchange(RESULT, self.bearer, {"id": pending, "balances": BALANCES})[0], 409)
         active.result(timeout=1)
         self.assertIn("No pude consultar", self.wa.send.call_args.args[1])
-        self.bank.state.assert_not_called()
 
     def test_connector_http_protocol_authentication_and_input_bounds(self):
         self.connect()

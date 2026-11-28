@@ -30,13 +30,10 @@ class ComposeAccess:
     cookie_name = "bank_local_owner"
     session_seconds = 1800
 
-    def __init__(self, owner_secret, service_token, clock=time.time):
-        if (not isinstance(owner_secret, str) or len(owner_secret.encode()) < 32 or
-                not isinstance(service_token, str) or len(service_token.encode()) < 32 or
-                equal_token(owner_secret, service_token)):
-            raise ValueError("Provision separate owner and service secrets of at least 32 bytes")
+    def __init__(self, owner_secret, clock=time.time):
+        if not isinstance(owner_secret, str) or len(owner_secret.encode()) < 32:
+            raise ValueError("Provision an owner secret of at least 32 bytes")
         self.secret = owner_secret.encode()
-        self.service_token = service_token
         self.clock = clock
 
     def _sign(self, text):
