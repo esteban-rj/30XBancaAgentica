@@ -5,10 +5,11 @@ import re
 import unicodedata
 from urllib.parse import parse_qs
 
+from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
+from .intent import REFERENCE, prepare_message, validate_intent
 from .store import Ledger, SENDER
 
-REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 PAYEE = r"([^\W\d_](?:[^\W\d_]|[ &'’-]){0,63}?)"
 DIGITS = r"[1-9][0-9]{0,11}"
 PAYMENT = re.compile(rf"pay {PAYEE} COP ({DIGITS}|[1-9][0-9]{{0,2}}(?:,[0-9]{{3}}){{1,3}})", re.IGNORECASE)
@@ -28,6 +29,11 @@ LIVE_BALANCE_REQUESTS = {
     LIVE_BALANCE_ES: (True, None), LIVE_BALANCE_EN: (False, None),
     LIVE_BTC_ES: (True, "BTC"), LIVE_BTC_EN: (False, "BTC"),
 }
+ASSET_REQUEST = re.compile(r"\x00belo\.asset\.(es|en)\.([A-Z0-9]+)")
+ASK_ES = "¿Quieres consultar tus saldos, el saldo de una moneda, tu presupuesto o el estado de una operación?"
+ASK_EN = "Would you like your balances, one asset balance, your budget or the status of an operation?"
+PROTECTED = "Guarda tus claves y códigos en privado. / Keep your keys and codes private."
+OWNER_DECISION = re.compile(r"\b(?:confirmar|confirmo|aprobar|apruebo|aprueba|rechazar|rechazo|rechaza|approve|reject|confirm)\b", re.I)
 BTC_NAME = re.compile(r"\b(?:btc|b[. ]+t[. ]+c|be te ce|bitcoins?|bitcoines)\b")
 BTC_QUERY_ES = re.compile(
     r"(?:(?:dime|dame|muestrame|consulta|(?:quiero|quisiera) saber|me (?:puedes|podrias) (?:decir|dar)"
@@ -62,8 +68,17 @@ def bitcoin_query(command):
     return "ambiguous"
 
 
+def live_request_for(marker):
+    if marker in LIVE_BALANCE_REQUESTS:
+        return LIVE_BALANCE_REQUESTS[marker]
+    match = ASSET_REQUEST.fullmatch(marker)
+    if match and SYMBOL.fullmatch(match[2]) and not match[2].isdigit():
+        return match[1] == "es", match[2]
+    return None
+
+
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None):
+    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None, interpreter=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
@@ -73,6 +88,7 @@ class Channel:
             self.transcriber = hermes
         self.speaker = speaker
         self.connector = connector if connector is not None else BalanceConnector()
+        self.interpreter = interpreter
         self.public_url = public_url.rstrip("/")
 
     def handle(self, event):
@@ -97,7 +113,10 @@ class Channel:
                 delivery["reply"] = None
                 return
             state.check()
-            live_request = LIVE_BALANCE_REQUESTS.get(reply)
+            live_request = live_request_for(reply)
+            if reply.startswith("\0") and not live_request:
+                delivery["reply"] = None
+                return
             if live_request:
                 digest = state.binding.get("belo_connector")
                 if state.binding.get("sender") != sender or not digest:
@@ -133,9 +152,10 @@ class Channel:
         content = data.get("body") if kind == "text" else None
         content = content.strip() if isinstance(content, str) else ""
         command = content.casefold()
-        if command.startswith(("link ", "vincula ")):
-            spanish = command.startswith("vincula ")
-            if state.redeem(sender, content.split(maxsplit=1)[1], self.ledger.clock()):
+        pair = re.fullmatch(r"(link|vincula)\s+(\S+)", content, re.IGNORECASE)
+        if pair and not (pair[1].casefold() == "link" and pair[2].casefold() in ("balance", "holdings", "saldo")):
+            spanish = pair[1].casefold() == "vincula"
+            if state.redeem(sender, pair[2], self.ledger.clock()):
                 return ("Este número quedó vinculado a la billetera de demostración. " + HELP_ES
                         if spanish else "This number is now linked to the demo wallet. " + HELP)
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
@@ -175,7 +195,29 @@ class Channel:
                 state.bind_connector(connect[1])
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
-        spanish = bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero)\b", command))
+        spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
+        safe_text, private_reference = prepare_message(content)
+        if safe_text is None:
+            return PROTECTED
+        confirmation = command.strip(QUERY_PUNCTUATION)
+        if confirmation in ("sí", "si", "no", "yes") or OWNER_DECISION.search(command):
+            english = confirmation == "yes" or re.search(r"\b(?:approve|reject|confirm)\b", command)
+            return ("Review the payment and confirm your decision on the authenticated approval page." if english else
+                    "Revisa la operación en la página de aprobación e inicia sesión para aprobarla o rechazarla.")
+        if command.startswith("pay "):
+            spanish = False
+        payment = (PAYMENT_ES if spanish else PAYMENT).fullmatch(content)
+        clarification = CLARIFY_ES if spanish else CLARIFY
+        if payment and kind == "text":
+            payee, amount = payment.groups()
+            if re.search(r"\b(or|o|instead|COP|USD|EUR)\b", payee, re.IGNORECASE):
+                return clarification
+            request_id = "wa-" + hashlib.sha256(message_id.encode()).hexdigest()
+            amount = int(amount.replace("," if not spanish else ".", ""))
+            operation = self.bank.propose(request_id, payee, amount, "COP")
+            return self.operation(operation, spanish)
+        if self.interpreter is not None:
+            return self.semantic_reply(state, safe_text, private_reference, spanish)
         bitcoin = bitcoin_query(command)
         if bitcoin in (LIVE_BTC_ES, LIVE_BTC_EN):
             if state.binding.get("belo_connector"):
@@ -194,26 +236,9 @@ class Channel:
             return self.balance(spanish, budget_only=bool(state.binding.get("belo_connector")))
         status = re.fullmatch(r"(?:status|estado) ([A-Za-z0-9_-]{1,100})", content, re.IGNORECASE)
         if status:
-            operation = self.bank.status(status[1])
-            if operation:
-                return self.operation(operation, spanish)
-            return "No encontré esa operación." if spanish else "I could not find that operation."
-        if command in ("sí", "si", "confirmar", "confirmo", "aprobar", "apruebo", "rechazar", "rechazo", "no"):
-            return "Revisa la operación en la página de aprobación e inicia sesión para aprobarla o rechazarla."
-        if command in ("yes", "confirm", "approve", "reject"):
-            return "Review the payment and confirm your decision on the authenticated approval page."
-        if command.startswith("pay "):
-            spanish = False
-        payment = (PAYMENT_ES if spanish else PAYMENT).fullmatch(content)
-        clarification = CLARIFY_ES if spanish else CLARIFY
-        if payment and kind == "text":
-            payee, amount = payment.groups()
-            if re.search(r"\b(or|o|instead|COP|USD|EUR)\b", payee, re.IGNORECASE):
-                return clarification
-            request_id = "wa-" + hashlib.sha256(message_id.encode()).hexdigest()
-            amount = int(amount.replace("," if not spanish else ".", ""))
-            operation = self.bank.propose(request_id, payee, amount, "COP")
-            return self.operation(operation, spanish)
+            return self.status_reply(status[1], spanish)
+        if private_reference:
+            return "Escribe «estado REFERENCIA». / Send “status REFERENCE”."
         if command.startswith(("pay", "pag")):
             return clarification
         if bitcoin == "ambiguous":
@@ -230,6 +255,45 @@ class Channel:
             if intent == "payment":
                 return clarification
         return HELP_ES if spanish else HELP
+
+    def semantic_reply(self, state, text, private_reference, spanish):
+        try:
+            result = self.interpreter.interpret(text)
+        except Exception:
+            result = None
+        if result is None:
+            return ("No pude interpretar tu solicitud en este momento. Vuelve a intentarlo en unos segundos." if spanish else
+                    "I couldn't interpret your request just now. Please try again in a few seconds.")
+        intent = validate_intent(result, text, private_reference)
+        if intent is None:
+            return ASK_ES if spanish else ASK_EN
+        action, currency, reference, language = intent
+        spanish = language == "es"
+        state.check()
+        if action == "list_balances":
+            if state.binding.get("belo_connector"):
+                return LIVE_BALANCE_ES if spanish else LIVE_BALANCE_EN
+            return self.balance(spanish)
+        if action == "asset_balance":
+            if state.binding.get("belo_connector"):
+                return f"\0belo.asset.{language}.{currency}"
+            return (f"Para consultar tu saldo de {currency}, vincula tu cuenta de belo con el comando «conecta belo» de tu Mac."
+                    if spanish else f"To check your {currency} balance, link your belo account using the “conecta belo” command from your Mac.")
+        if action == "budget":
+            return self.balance(spanish, budget_only=True)
+        if action == "status":
+            return self.status_reply(reference, spanish)
+        if action == "payment":
+            return CLARIFY_ES if spanish else CLARIFY
+        if action == "help":
+            return HELP_ES if spanish else HELP
+        return ASK_ES if spanish else ASK_EN
+
+    def status_reply(self, reference, spanish):
+        operation = self.bank.status(reference)
+        if operation:
+            return self.operation(operation, spanish)
+        return "No encontré esa operación." if spanish else "I could not find that operation."
 
     def balance(self, spanish=False, budget_only=False):
         state = self.bank.state()
@@ -283,18 +347,18 @@ def money(amount, spanish):
 
 def live_balance_reply(balances, spanish, currency=None):
     if balances is None:
-        if currency == "BTC":
-            return ("No pude consultar tu saldo de BTC en belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo en BTC»."
-                    if spanish else "Your BTC balance is unavailable. Check the connector on your Mac and send “BTC balance” again.")
+        if currency:
+            return (f"No pude consultar tu saldo de {currency} en belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo en {currency}»."
+                    if spanish else f"Your {currency} balance is unavailable. Check the connector on your Mac and send “{currency} balance” again.")
         return ("No pude consultar el saldo de tu cuenta de belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo»."
                 if spanish else "Your belo balance is unavailable. Check the connector on your Mac and send “balance” again.")
-    if currency == "BTC":
+    if currency:
         for row in balances:
             if row["currency"] == currency:
-                heading = "Saldo de BTC en tu cuenta de belo:" if spanish else "Your belo BTC balance:"
-                return f"{heading}\nBTC {row['amount']}"
-        return ("Belo no devolvió un saldo en BTC para tu cuenta." if spanish else
-                "Belo did not report a BTC balance for your account.")
+                heading = f"Saldo de {currency} en tu cuenta de belo:" if spanish else f"Your belo {currency} balance:"
+                return f"{heading}\n{currency} {row['amount']}"
+        return (f"Belo no devolvió un saldo en {currency} para tu cuenta." if spanish else
+                f"Belo did not report a {currency} balance for your account.")
     if not balances:
         return ("Belo no devolvió saldos para tu cuenta." if spanish else "Belo returned no balances for your account.")
     lines = ["Saldo de tu cuenta de belo:" if spanish else "Your belo account balance:"]

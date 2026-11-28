@@ -49,16 +49,40 @@ services:
       WHATSAPP_GRAPH_VERSION: ${WHATSAPP_GRAPH_VERSION:-}
       GATEWAY_STT_PROVIDER: ${GATEWAY_STT_PROVIDER:-auto}
       OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      HERMES_INTENT_URL: http://hermes:8090
     ports: ["127.0.0.1:8081:8081"]
     volumes: [gateway:/data]
-    networks: [wallet, connector, origin]
+    networks: [wallet, connector, origin, intent]
     depends_on:
       payments: {condition: service_healthy}
+      hermes: {condition: service_healthy}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  hermes:
+    image: banca-30x-hermes:dev
+    build:
+      context: .
+      target: hermes-intent
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      HERMES_OPENAI_MODEL: ${HERMES_OPENAI_MODEL:-gpt-5.4-mini}
+      OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-${OPENAI_TRANSCRIPTION_API_KEY:-}}
+    networks: [intent, model_egress]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
 
   ingress:
     image: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
@@ -105,6 +129,8 @@ networks:
   connector: {}
   origin: {internal: true}
   edge: {}
+  intent: {internal: true}
+  model_egress: {}
 
 volumes:
   wallet: {}

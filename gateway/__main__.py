@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from .channel import Channel, Ledger, Webhook
-from .clients import BankAPI, BedrockIntent, Hermes, WhatsApp
+from .clients import BankAPI, BedrockIntent, Hermes, HermesIntentClient, WhatsApp
 from .connector import POLL, RESULT, connector_bearer
 from .openai_speech import OpenAIDirectTranscriber
 from .sol import SolSpeaker, SolTranscriber
@@ -137,7 +137,10 @@ def configure_webhook(ledger, stack):
             transcriber = SolTranscriber(sol)
         if tts_provider == "sol":
             speaker = SolSpeaker(sol, os.getenv("SOL_VOICE_ID"))
-    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker)
+    intent_url = os.getenv("HERMES_INTENT_URL")
+    interpreter = HermesIntentClient(intent_url, audit=audit) if intent_url else None
+    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker,
+                      interpreter=interpreter)
     if provider == "off":
         channel.transcriber = None
     return Webhook(secret, verify, phone, channel, audit=audit)

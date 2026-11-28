@@ -1,10 +1,12 @@
 import hmac
+import http.client
 import json
 import os
 import re
 import secrets
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -28,6 +30,33 @@ def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024, conte
         if len(raw) > limit:
             raise ValueError("Upstream response exceeds limit.")
         return raw if binary else json.loads(raw)
+
+
+class HermesIntentClient:
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def interpret(self, text):
+        result = None
+        if not isinstance(text, str) or not 0 < len(text) <= 4096:
+            return None
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=18)) as connection:
+                connection.request("POST", "/interpret", json.dumps({"text": text}).encode(),
+                                   {"Content-Type": "application/json"})
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        body = response.read(2049)
+                        if len(body) <= 2048:
+                            result = json.loads(body)
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("hermes_intent", received=int(isinstance(result, dict)))
+        return result if isinstance(result, dict) else None
 
 
 class BankAPI:

@@ -11,7 +11,7 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 ## Run the demo
 
-Docker Compose on the Mac runs one payments service and one WhatsApp gateway. Start Docker on the Mac, open Terminal in this checkout and use the [local setup instructions](docs/whatsapp.md). To read a personal balance, also [authorize the belo connector](docs/belo-local.md). Keep the Mac awake while receiving WhatsApp messages.
+Docker Compose on the Mac runs the payments service, WhatsApp gateway and Hermes interpreter. Start Docker on the Mac, open Terminal in this checkout and use the [local setup instructions](docs/whatsapp.md). To read a personal balance, also [authorize the belo connector](docs/belo-local.md). Keep the Mac awake while receiving WhatsApp messages.
 
 Open the Compose owner UI on the Mac at `http://127.0.0.1:8080` and sign in with the owner key from the private `.env`. Choose **Check budget** to compare the COP 95,000 internet bill with the synthetic services budget. **Approve payment** issues a receipt. A second bill for COP 40,000 exceeds the remaining monthly limit.
 
@@ -26,6 +26,7 @@ flowchart TB
     subgraph mac["Mac · Docker Compose"]
         tunnel["Outbound HTTPS tunnel"] --> guard["Webhook route filter"]
         guard -->|"GET or POST /whatsapp/webhook"| gw["WhatsApp gateway"]
+        gw <-->|"Request text and structured intent"| hermes["Hermes Agent"]
         gw -->|"Service credential"| pay["Payments and owner UI"]
         pay --> ledger[("SQLite · synthetic wallet and receipts")]
         gw --> binding[("SQLite · phone binding and deliveries")]
@@ -37,6 +38,7 @@ flowchart TB
     owner -->|"Loopback OAuth callback"| con
     con -->|"OAuth PKCE and read-only balance"| belo["belo OAuth and MCP"]
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
+    hermes -->|"Interpret the request"| model["OpenAI · gpt-5.4-mini"]
 ```
 
 | Boundary | Behavior |
@@ -45,6 +47,7 @@ flowchart TB
 | Mac owner | The browser opens the owner UI on loopback. The local owner key opens an HttpOnly session. Owner actions require its CSRF token. |
 | Wallet | The payments service owns reservations, approvals, budget rules and synthetic settlement. The gateway can read the demo state and propose a payment. |
 | WhatsApp and voice | The gateway checks the phone binding before it downloads a voice note. A personal balance is delivered as text. Spoken payment requests require written details. |
+| Hermes | For ordinary requests from the paired phone, Hermes sends the message text or voice transcript to OpenAI. The gateway validates the returned action, currency, language and operation reference. It looks up the actual amounts and formats the reply locally. |
 | belo | OAuth begins in the Mac browser. The connector receives a loopback callback, keeps the token in memory and reads the authenticated balance tool. Its private connection to the gateway carries request IDs and currency amounts. |
 
 ### Local storage
@@ -70,13 +73,14 @@ The legacy configuration and workflows are available at revision `e93c179` for o
 
 Start the connector and authorize `account:read` in a browser on the Mac. The paired phone selects this connector by sending the command printed in its Terminal. Each `saldo` requests a fresh balance. [Mac setup and verification](docs/belo-local.md)
 
-To check how much bitcoin the account holds, ask **“¿Cuál es mi saldo en BTC?”** by text or voice. The reply shows only the BTC amount reported by belo, or says when belo returns no BTC entry.
+Ask **“¿Qué monedas tengo en la cuenta?”** for all balances or **“¿Cuánto ether me queda en belo?”** for a single asset. Hermes interprets either typed text or a voice transcript. The gateway uses the exact currency code returned by belo and distinguishes a reported zero from a missing currency or an unavailable account.
 
 ```mermaid
 sequenceDiagram
     actor Phone as Paired WhatsApp user
     participant Meta as Meta WhatsApp API
     participant Gateway as Mac gateway
+    participant Hermes as Hermes with OpenAI
     participant Connector as Mac connector
     participant Browser as Mac browser
     participant Belo as belo OAuth and MCP
@@ -89,8 +93,10 @@ sequenceDiagram
     Phone->>Meta: Send conecta belo with the printed digest
     Meta->>Gateway: Signed message through the webhook tunnel
     Gateway->>Gateway: Bind this connector to the paired phone
-    Phone->>Meta: Ask for all balances or the BTC balance by text or voice
+    Phone->>Meta: Ask for all balances or one asset by text or voice
     Meta->>Gateway: Signed balance request
+    Gateway->>Hermes: Interpret paired sender's text or transcript
+    Hermes-->>Gateway: Balance intent and optional asset code
     alt Connector available and authorized
         Connector->>Gateway: Poll over the private connection
         Gateway-->>Connector: Balance request ID
@@ -179,7 +185,7 @@ flowchart LR
 
 Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run project guardrails with `python3 scripts/check_project.py`.
 
-Run `python3 scripts/check_local_compose.py` with the project's Docker context to exercise payments and signed webhook delivery in an isolated Compose project using synthetic credentials.
+Run `python3 scripts/check_local_compose.py` with the project's Docker context to exercise the private Hermes service, payments and signed webhook delivery in an isolated Compose project using synthetic credentials.
 
 After rotating Meta credentials, run `docker compose exec -T gateway python -m gateway verify-meta` to check the configured number, access token and app secret against Meta. [Cutover steps](docs/whatsapp.md#switch-the-meta-callback)
 
@@ -203,6 +209,8 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-16 | Verify the Meta phone credential and app-secret proof, receive an unpaired sender through the test WABA override and deliver the pairing prompt | 🟢 DONE |
 | IT-17 | Transcribe a synthetic Spanish balance request with OpenAI from the local gateway | 🟢 DONE |
 | IT-18 | Recognize a spoken BTC balance request, read the linked belo account and deliver the BTC-only reply to the paired phone | 🟢 DONE |
+| IT-19 | Interpret free-form text and a Spanish voice note with Hermes and OpenAI, and select the requested currency from a synthetic account | 🟢 DONE |
+| IT-20 | Deliver a free-form asset lookup by text and by voice to the paired WhatsApp phone through Hermes and the live belo connector | 🟠 PENDING |
 
 ## Fixes
 
@@ -214,6 +222,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Serve Meta's HTTPS verification challenge through the Mac's webhook-only tunnel. |
 | 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
 | 🟢 DONE | Deliver the live BTC balance to the paired phone after a spoken WhatsApp request. |
+| 🟢 DONE | Use Hermes and OpenAI to interpret paired text and voice requests and select a reported currency by its code. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 

@@ -30,6 +30,9 @@ Use a running Docker engine with Compose v2. Run the commands from the project r
 | `WHATSAPP_CLOUD_APP_SECRET` | The app secret under Meta **App settings → Basic**. The gateway uses it to verify webhook signatures. |
 | `WHATSAPP_CLOUD_VERIFY_TOKEN` | The locally generated value to enter when Meta verifies the new callback. |
 | `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Use `off` for text only. For voice notes, select `openai-direct` and supply a key authorized for audio transcription. The gateway sends the voice recording to OpenAI. The OpenAI project is billed for usage. [OpenAI audio transcription](https://developers.openai.com/api/docs/guides/speech-to-text) |
+| `HERMES_OPENAI_MODEL`, `HERMES_OPENAI_API_KEY` | Hermes uses `gpt-5.4-mini` by default for text and transcribed requests. Set a dedicated inference key here or grant model access to the existing OpenAI transcription key, which Compose uses when this field is empty. OpenAI bills these interpretation requests separately from transcription. [Model documentation](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+
+After editing the model or inference key, run `docker compose up -d --build hermes gateway`. Hermes runs on a private Compose network. For a paired phone, try a text asking “¿Qué saldo me queda en ether?” and a voice note asking “¿Todavía tengo USDC disponible?”. An asset query retrieves holdings in that asset. Currency conversions require a separate quote. Payment proposals still require written details and the owner's approval.
 
 ## Switch the Meta callback
 

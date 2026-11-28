@@ -22,7 +22,7 @@ After sign-in, the Mac checks the authenticated catalog for the read-only balanc
 2. With the Mac still awake and connected, enable OpenAI transcription in the gateway and send a new WhatsApp voice note saying **“saldo”**. The gateway transcribes the request and replies by text.
 3. Send **`presupuesto`** to read the demo budget. The connector only reads account balances. Payments and spending rules use the demo wallet.
 
-For a bitcoin-only reply, send **`saldo en BTC`** or record **“¿Cuál es mi saldo en bitcoin?”**. The reply uses the BTC amount reported by belo. A reported zero, a missing BTC entry and an unavailable connector produce distinct responses.
+For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Hermes interprets the wording and asset. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 
 | What you see | What to do |
 | --- | --- |
