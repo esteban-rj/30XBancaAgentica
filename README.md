@@ -175,6 +175,8 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 
 Run `python3 scripts/check_local_compose.py` with the project's Docker context to exercise payments and signed webhook delivery in an isolated Compose project using synthetic credentials.
 
+Before moving the callback, run `docker compose exec -T gateway python -m gateway verify-meta` to check the configured number, access token and app secret against Meta. [Cutover steps](docs/whatsapp.md#switch-the-meta-callback)
+
 | ID | Scenario | Status |
 | --- | --- | --- |
 | IT-01 | Local bill proposal, owner approval and receipt | 🟢 DONE |

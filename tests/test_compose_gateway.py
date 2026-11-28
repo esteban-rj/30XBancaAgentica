@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from gateway.__main__ import configure_webhook
+from gateway.clients import WhatsApp
 from gateway.openai_speech import OpenAIDirectTranscriber
 from gateway.store import Ledger
 
@@ -37,6 +38,24 @@ class ComposeGatewayTests(unittest.TestCase):
     def configured(self, settings):
         with patch.dict(os.environ, settings, clear=True):
             return configure_webhook(self.ledger, self.resources)
+
+    def test_preflight_checks_phone_and_meta_proof_without_exposing_credentials(self):
+        phone = META["WHATSAPP_CLOUD_PHONE_NUMBER_ID"]
+        token = META["WHATSAPP_CLOUD_ACCESS_TOKEN"]
+        secret = META["WHATSAPP_CLOUD_APP_SECRET"]
+        rejected = HTTPError("https://example.invalid/private", 400, "private error", {}, None)
+        graph = Mock(return_value={"id": phone})
+        client = WhatsApp(phone, token, META["WHATSAPP_GRAPH_VERSION"], transport=graph)
+        client.verify_credentials(secret)
+        url = f"https://graph.facebook.com/v27.0/{phone}?fields=id"
+        proof = hmac.new(secret.encode(), token.encode(), hashlib.sha256).hexdigest()
+        self.assertEqual([call.args for call in graph.call_args_list], [(url, token), (url + "&appsecret_proof=" + proof, token)])
+        graph.side_effect = [{"id": phone}, rejected]
+        with self.assertRaisesRegex(ValueError, "^Meta could not verify the app secret for this token. HTTP 400.$"):
+            client.verify_credentials(secret)
+        graph.side_effect = [{"id": "other"}]
+        with self.assertRaisesRegex(ValueError, "access token and phone ID"):
+            client.verify_credentials(secret)
 
     def deliver(self, webhook, message=None, phone="12345", secret="private-app", statuses=()):
         value = {"metadata": {"phone_number_id": phone}, "messages": [message] if message else [],

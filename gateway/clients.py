@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -61,6 +62,24 @@ class WhatsApp:
         self.base = "https://graph.facebook.com/" + version
         self.transport = transport
         self.audit = audit
+
+    def verify_credentials(self, secret):
+        if not self.token or not secret:
+            raise ValueError("Set WHATSAPP_CLOUD_ACCESS_TOKEN and WHATSAPP_CLOUD_APP_SECRET.")
+        url = f"{self.base}/{self.phone_id}?fields=id"
+        proof = hmac.digest(secret.encode(), self.token.encode(), "sha256").hex()
+        for target, failure in (
+            (url, "Meta could not verify the access token and phone ID."),
+            (url + "&appsecret_proof=" + proof, "Meta could not verify the app secret for this token."),
+        ):
+            try:
+                result = self.transport(target, self.token)
+            except HTTPError as error:
+                raise ValueError(f"{failure} HTTP {error.code}.") from None
+            except ValueError:
+                raise ValueError(failure) from None
+            if not isinstance(result, dict) or result.get("id") != self.phone_id:
+                raise ValueError(failure)
 
     def send_message(self, body):
         url = self.base + "/" + self.phone_id + "/messages"

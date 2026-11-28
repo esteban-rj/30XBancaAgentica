@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import ExitStack
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -150,8 +151,20 @@ def main():
     link.add_argument("--code-file", help="Write the invitation to a new owner-only file.")
     subcommands.add_parser("disconnect")
     subcommands.add_parser("serve")
+    subcommands.add_parser("verify-meta", help="Verify the token, phone ID and app secret with Meta.")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "verify-meta":
+        try:
+            client = WhatsApp(os.getenv("WHATSAPP_CLOUD_PHONE_NUMBER_ID", ""), os.getenv("WHATSAPP_CLOUD_ACCESS_TOKEN", ""),
+                              os.getenv("WHATSAPP_GRAPH_VERSION", ""))
+            client.verify_credentials(os.getenv("WHATSAPP_CLOUD_APP_SECRET", ""))
+        except ValueError as error:
+            parser.exit(1, f"{error}\n")
+        except (OSError, HTTPException):
+            parser.exit(1, "Meta could not be reached. Retry the credential check.\n")
+        print("Meta verified the access token, phone ID and app secret.")
+        return
     if os.getenv("GATEWAY_TABLE"):
         import boto3
         from .dynamo import DynamoLedger
