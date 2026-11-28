@@ -76,6 +76,8 @@ variable "gateway_deployment" {
     whatsapp_phone_number_id = string
     whatsapp_graph_version   = string
     stt_provider             = optional(string, "hermes")
+    openai_secret_arn        = optional(string)
+    openai_secret_version_id = optional(string)
     tts_provider             = optional(string, "off")
     sol_voice_id             = optional(string)
     hermes_bedrock_model     = optional(string)
@@ -91,10 +93,23 @@ variable "gateway_deployment" {
       can(regex("^([a-zA-Z0-9_-]{32,64})?$", var.gateway_deployment.secret_version_id)) &&
       can(regex("^[0-9]+$", var.gateway_deployment.whatsapp_phone_number_id)) &&
       can(regex("^v[0-9]+\\.[0-9]+$", var.gateway_deployment.whatsapp_graph_version)) &&
-      contains(["hermes", "sol"], var.gateway_deployment.stt_provider) &&
+      contains(["hermes", "sol", "openai"], var.gateway_deployment.stt_provider) &&
       contains(["off", "none", "sol"], var.gateway_deployment.tts_provider)
     )
     error_message = "Gateway deployment requires payments, an image digest, a scoped development secret ARN and valid WhatsApp and voice-provider settings."
+  }
+
+  validation {
+    condition = var.gateway_deployment == null ? true : (
+      var.gateway_deployment.stt_provider == "openai" ? (
+        can(regex("^arn:aws:secretsmanager:us-east-2:${var.aws_account_id}:secret:30x-banca-dev-gateway-openai-[a-zA-Z0-9]{6}$", var.gateway_deployment.openai_secret_arn)) &&
+        can(regex("^[a-zA-Z0-9_-]{32,64}$", var.gateway_deployment.openai_secret_version_id)) &&
+        var.gateway_deployment.openai_secret_arn != var.gateway_deployment.secret_arn
+        ) : (
+        var.gateway_deployment.openai_secret_arn == null && var.gateway_deployment.openai_secret_version_id == null
+      )
+    )
+    error_message = "OpenAI transcription requires a versioned development OpenAI secret separate from the Meta credentials."
   }
 
   validation {

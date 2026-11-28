@@ -3,6 +3,9 @@ security:
 stt:
   enabled: true
   provider: local
+  openai:
+    timeout: 15
+    max_retries: 0
   local:
     model: /opt/whisper/tiny
     device: cpu

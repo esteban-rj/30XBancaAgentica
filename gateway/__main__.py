@@ -97,19 +97,22 @@ def main():
     phone = os.environ["WHATSAPP_CLOUD_PHONE_NUMBER_ID"]
     whatsapp = WhatsApp(phone, os.environ["WHATSAPP_CLOUD_ACCESS_TOKEN"], os.environ["WHATSAPP_GRAPH_VERSION"])
     bank = BankAPI(os.environ["BANK_API_URL"], os.environ["BANK_SERVICE_TOKEN"])
+    provider = os.getenv("GATEWAY_STT_PROVIDER", "hermes")
+    tts_provider = os.getenv("GATEWAY_TTS_PROVIDER", "off")
+    if provider not in ("hermes", "openai", "sol") or tts_provider not in ("off", "sol"):
+        raise ValueError("Unsupported gateway speech provider.")
+    if provider == "openai" and not os.getenv("HERMES_PYTHON"):
+        raise ValueError("OpenAI transcription requires the Hermes runtime.")
     hermes = None
     if os.environ.get("HERMES_PYTHON"):
-        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"))
+        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"),
+                        stt_provider="openai" if provider == "openai" else "hermes")
     classifier = hermes
     if not hermes and os.getenv("GATEWAY_BEDROCK_MODEL"):
         import boto3
 
         classifier = BedrockIntent(boto3.client("bedrock-runtime"), os.environ["GATEWAY_BEDROCK_MODEL"])
     with ExitStack() as stack:
-        provider = os.getenv("GATEWAY_STT_PROVIDER", "hermes")
-        tts_provider = os.getenv("GATEWAY_TTS_PROVIDER", "off")
-        if provider not in ("hermes", "sol") or tts_provider not in ("off", "sol"):
-            raise ValueError("Unsupported gateway speech provider.")
         transcriber = hermes
         speaker = None
         if "sol" in (provider, tts_provider):

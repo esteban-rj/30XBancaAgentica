@@ -29,7 +29,8 @@ Open the one-time sign-in URL printed in the terminal. The service listens on `1
 flowchart TB
     user["Account holder"] -->|"Text or voice note"| meta["WhatsApp Cloud API"]
     gateway["WhatsApp gateway"]
-    gateway <-->|"Voice note to text"| hermes["Hermes · local Spanish Whisper"]
+    gateway <-->|"Voice note to text"| hermes["Hermes · Spanish speech recognition"]
+    hermes -.->|"Optional recorded audio"| openai["OpenAI Transcriptions API"]
     hermes -.->|"Text intent"| bedrock["Amazon Bedrock"]
     gateway -.->|"Optional voice transcription"| sol["Sol AI"]
     gateway -->|"Authenticated read or proposal"| bank["Rules and payments service"]
@@ -54,7 +55,7 @@ flowchart TB
     classDef done fill:#d7f3e4,stroke:#226749,color:#163826;
     classDef pending fill:#fff1dc,stroke:#aa5700,color:#392100;
     class gateway,hermes,bank,sqlite,ui,cluster,db,api,tasks done;
-    class review,belo,sol,bedrock pending;
+    class review,belo,sol,bedrock,openai pending;
 ```
 
 | Boundary | Status |
@@ -83,6 +84,7 @@ Set the same `BANK_SERVICE_TOKEN` in both process environments before starting t
 | `WHATSAPP_CLOUD_APP_SECRET`, `WHATSAPP_CLOUD_VERIFY_TOKEN`, `WHATSAPP_GRAPH_VERSION` | Meta signing secret, webhook verification token and configured Graph API version. |
 | `HERMES_PYTHON`, `HERMES_SOURCE_ROOT` | Interpreter and trusted installed Hermes checkout. The gateway image includes the multilingual Whisper tiny model and a Spanish configuration for offline CPU transcription. |
 | `HERMES_BEDROCK_MODEL` | Optional Bedrock model accessible to the Hermes runtime. |
+| `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Select `openai` to have Hermes send a linked sender's voice note to OpenAI's `gpt-transcribe` with a Spanish language hint. The gateway uses the returned text to look up the demo balance. |
 | `GATEWAY_STT_PROVIDER`, `SOL_API_KEY` | For Sol transcription, select `sol`, install `ffmpeg` on PATH and run `python -m pip install buildsol==0.1.1` in a Python 3.10+ gateway environment. |
 
 ```sh
@@ -226,6 +228,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | IT-11 | Synthetic exchange and separately approved supplier invoice | 🟢 DONE |
 | IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
 | IT-13 | Pair a verified phone, read the synthetic balance by text and repeat the request with a WhatsApp voice note | 🟠 PENDING |
+| IT-14 | Send a new WhatsApp voice note through OpenAI transcription and receive the demo balance | 🟠 PENDING |
 
 ## Fixes
 

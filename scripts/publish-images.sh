@@ -8,9 +8,11 @@ registry="$account_id.dkr.ecr.us-east-2.amazonaws.com"
 aws ecr get-login-password --region us-east-2 | docker login --username AWS --password-stdin "$registry"
 trap 'docker logout "$registry" >/dev/null' EXIT
 check_gateway_voice() {
-  docker run --rm --platform linux/amd64 --network none --cpus=0.5 --memory=1g \
-    --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" \
-    --env PYTHONPATH=/app "$1" /voice-smoke/check.py
+  for scenario in check.py check_openai.py; do
+    docker run --rm --platform linux/amd64 --network none --cpus=0.5 --memory=1g \
+      --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" \
+      --env PYTHONPATH=/app "$1" "/voice-smoke/$scenario"
+  done
 }
 
 for service in payments gateway; do

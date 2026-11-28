@@ -46,4 +46,6 @@ jobs:
         run: |
           docker run --rm banking-service -c 'import boto3, buildsol, gateway.channel'
           docker run --rm --workdir /opt/hermes --entrypoint /opt/hermes/.venv/bin/python banking-service -c 'from agent.auxiliary_client import call_llm; from tools.transcription_tools import transcribe_audio'
-          docker run --rm --network none --cpus=0.5 --memory=1g --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" --env PYTHONPATH=/app banking-service /voice-smoke/check.py
+          for scenario in check.py check_openai.py; do
+            docker run --rm --network none --cpus=0.5 --memory=1g --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" --env PYTHONPATH=/app banking-service "/voice-smoke/$scenario"
+          done
