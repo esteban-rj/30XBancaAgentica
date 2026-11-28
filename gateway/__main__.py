@@ -1,0 +1,104 @@
+import argparse
+import os
+import sqlite3
+import subprocess
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from .channel import Channel, Ledger, Webhook
+from .clients import BankAPI, Hermes, WhatsApp
+from .sol import SolTranscriber
+
+
+MAX_BODY = 1024 * 1024
+
+
+def handler_for(webhook):
+    class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(20)
+
+        def log_message(self, format, *args):
+            pass
+
+        def respond(self, code, message):
+            body = message.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if url.path == "/health":
+                self.respond(200, "OK")
+            elif url.path == "/whatsapp/webhook":
+                self.respond(*webhook.challenge(url.query))
+            else:
+                self.respond(404, "Not found")
+
+        def do_POST(self):
+            if urlsplit(self.path).path != "/whatsapp/webhook":
+                return self.respond(404, "Not found")
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                return self.respond(411, "Content length required")
+            if not 0 < length <= MAX_BODY:
+                return self.respond(413, "Invalid body size")
+            body = self.rfile.read(length)
+            if len(body) != length:
+                return self.respond(400, "Incomplete body")
+            try:
+                code, message = webhook.receive(body, self.headers.get("X-Hub-Signature-256"))
+            except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+                return self.respond(503, "Temporarily unavailable")
+            self.respond(code, message)
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    subcommands = parser.add_subparsers(dest="action", required=True)
+    subcommands.add_parser("link").add_argument("wa_id")
+    subcommands.add_parser("disconnect")
+    subcommands.add_parser("serve")
+    args = parser.parse_args()
+    os.umask(0o077)
+    ledger = Ledger(os.environ["GATEWAY_DB"])
+    if args.action == "link":
+        print(ledger.invite(args.wa_id))
+        return
+    if args.action == "disconnect":
+        ledger.disconnect()
+        return
+    phone = os.environ["WHATSAPP_CLOUD_PHONE_NUMBER_ID"]
+    whatsapp = WhatsApp(phone, os.environ["WHATSAPP_CLOUD_ACCESS_TOKEN"], os.environ["WHATSAPP_GRAPH_VERSION"])
+    bank = BankAPI(os.environ["BANK_API_URL"], os.environ["BANK_SERVICE_TOKEN"])
+    hermes = None
+    if os.environ.get("HERMES_PYTHON"):
+        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"))
+    with ExitStack() as stack:
+        provider = os.getenv("GATEWAY_STT_PROVIDER", "hermes")
+        transcriber = hermes
+        if provider == "sol":
+            from buildsol import Sol
+
+            sol = stack.enter_context(Sol(api_key=os.environ["SOL_API_KEY"], timeout=60, max_retries=0))
+            transcriber = SolTranscriber(sol)
+        elif provider != "hermes":
+            raise ValueError("GATEWAY_STT_PROVIDER must be hermes or sol.")
+        channel = Channel(ledger, bank, whatsapp, hermes, os.environ["BANK_PUBLIC_URL"], transcriber)
+        webhook = Webhook(os.environ["WHATSAPP_CLOUD_APP_SECRET"], os.environ["WHATSAPP_CLOUD_VERIFY_TOKEN"], phone, channel)
+        address = (os.getenv("GATEWAY_HOST", "127.0.0.1"), int(os.getenv("GATEWAY_PORT", "8081")))
+        server = stack.enter_context(ThreadingHTTPServer(address, handler_for(webhook)))
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

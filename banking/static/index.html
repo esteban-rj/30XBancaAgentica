@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>30X · Banking desk</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="shell mast"><a href="/" class="brand">30X <span>Banking desk</span></a><span class="mode">Simulated wallet</span></div></header>
+  <main class="shell">
+    <h1>Your wallet</h1>
+    <p id="message" role="status" aria-live="polite">Opening your session…</p>
+    <div id="desk" hidden>
+      <section class="balances" aria-label="Wallet and service budget">
+        <div><h2>Wallet balance</h2><strong id="balance"></strong></div>
+        <div><h2>Available services budget</h2><strong id="available"></strong></div>
+        <div><h2>Reserved for bills</h2><strong id="reserved"></strong></div>
+      </section>
+      <div class="columns">
+        <section class="panel">
+          <h2>Propose a bill</h2>
+          <form id="bill">
+            <label>Payee<input name="payee" required maxlength="100" value="Internet provider"></label>
+            <label>Invoice reference (optional)<input name="invoice_id" maxlength="100"></label>
+            <label>Bill amount (COP)<input name="amount" type="number" required min="1" step="1" value="95000"></label>
+            <button>Check budget</button>
+          </form>
+        </section>
+        <section class="panel" id="review" aria-label="Operation details" tabindex="-1">
+          <h2>Review an operation</h2>
+          <div id="review-body">Select an operation or propose a bill to see its details.</div>
+        </section>
+      </div>
+      <section class="activity"><h2>Activity</h2><div id="operations"></div></section>
+      <details><summary>Monthly spending rule</summary>
+        <form id="rule"><label>Services limit (COP)<input name="limit" type="number" min="1" step="1" required></label><button>Save rule</button></form>
+      </details>
+      <details><summary>Savings, income and card controls</summary>
+        <p id="holdings"></p>
+        <form id="scenario">
+          <label>Action<select id="action" name="action">
+            <option value="savings">Save a share of income</option><option value="income">Match freelance income</option>
+            <option value="exchange">Exchange USD to COP</option><option value="charges">Review a subscription charge</option>
+          </select></label>
+          <div id="scenario-fields"></div>
+          <button>Review action</button>
+        </form>
+      </details>
+    </div>
+  </main>
+</body>
+</html>
