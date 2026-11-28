@@ -185,7 +185,7 @@ def main():
         override.write_text(f"""services:
   payments:
     image: {app_image}
-    ports: !reset []
+    ports: !override ["127.0.0.1::8080"]
   gateway:
     image: {app_image}
     ports: !reset []
@@ -197,7 +197,6 @@ def main():
       OPENAI_API_KEY: ""
     volumes: [./scripts:/checks:ro]
 networks:
-  owner: {{internal: true}}
   connector: {{internal: true}}
   edge: {{internal: true}}
   model_egress: {{internal: true}}
@@ -211,6 +210,16 @@ networks:
         try:
             run("build", "payments", "hermes")
             run("up", "--detach", "--no-build", "--wait", "--wait-timeout", "120", "payments", "hermes", "ingress")
+            published = subprocess.check_output([*compose, "port", "payments", "8080"], cwd=ROOT, env=env,
+                                                text=True).strip()
+            address, port = published.rsplit(":", 1)
+            if address != "127.0.0.1":
+                raise ValueError("The owner UI requires a Mac loopback port.")
+            with closing(http.client.HTTPConnection(address, int(port), timeout=4)) as client:
+                client.request("GET", "/api/session", headers={"Host": "127.0.0.1:8080"})
+                with client.getresponse() as response:
+                    if response.status != 401:
+                        raise ValueError("The owner UI must be reachable on loopback and require a sign-in.")
             run("exec", "-T", "hermes", "python", "-B", "-c", "import sys; sys.path.insert(0,'/checks'); "
                 "from check_local_compose import hermes_provider_contract; hermes_provider_contract()")
             run("exec", "-T", "payments", "python", "-c", "import json,urllib.request; "
