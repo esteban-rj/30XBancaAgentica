@@ -110,6 +110,28 @@
               }}
             },
             {
+              "Sid": "TagDevelopmentHttpApi",
+              "Effect": "Allow",
+              "Action": "apigateway:POST",
+              "Resource": {"Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F*"},
+              "Condition": {"StringEquals": {
+                "aws:RequestTag/Name": "30x-banca-dev-https",
+                "aws:RequestTag/Project": "30x-banca",
+                "aws:RequestTag/Environment": "dev"
+              }}
+            },
+            {
+              "Sid": "ReadDevelopmentVpcSecurityGroups",
+              "Effect": "Allow",
+              "Action": "ec2:GetSecurityGroupsForVpc",
+              "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*"},
+              "Condition": {"StringEquals": {
+                "ec2:ResourceTag/Name": "30x-banca-dev",
+                "ec2:ResourceTag/Project": "30x-banca",
+                "ec2:ResourceTag/Environment": "dev"
+              }}
+            },
+            {
               "Sid": "CreateTaggedGatewayNetworkAndStage",
               "Effect": "Allow",
               "Action": ["apigateway:POST", "apigateway:PUT"],
