@@ -124,6 +124,99 @@ class ConnectorTests(unittest.TestCase):
         self.wa.send.assert_not_called()
         self.assertEqual(self.relay.exchange(POLL, self.bearer, {}), (200, {}))
 
+    def test_btc_text_and_voice_return_only_the_exact_asset_once(self):
+        self.connect()
+        rows = BALANCES + [{"currency": "WBTC", "amount": "0.98765432"}, {"currency": "BTC", "amount": "0.00000721"}]
+        queries = (("text", "mi saldo en BTC"), ("text", "¿Cuánto es mi saldo en BTC?"),
+                   ("text", "¿Cuánto bitcoin tengo?"), ("audio", "¿Cuál es mi saldo en BTC?"))
+        for index, (kind, question) in enumerate(queries):
+            with self.subTest(question=question), patch.object(self.relay, "read", return_value=rows) as read:
+                self.wa.reset_mock()
+                self.hermes.transcribe.return_value = question
+                event = {"from": SENDER, "id": f"asset-{index}", "type": kind,
+                         kind: {"body": question} if kind == "text" else {"id": "1", "mime_type": "audio/ogg"}}
+                self.channel.handle(event)
+                self.channel.handle(event)
+                read.assert_called_once_with(SENDER, self.digest)
+                self.wa.send.assert_called_once()
+                recipient, reply = self.wa.send.call_args.args
+                self.assertEqual(recipient, SENDER)
+                self.assertIn("BTC 0.00000721", reply)
+                for other in ("USD", "WBTC", "0.98765432", "123.45", "COP"):
+                    self.assertNotIn(other, reply)
+                self.wa.send_voice.assert_not_called()
+        self.hermes.transcribe.assert_called_once()
+        self.hermes.classify.assert_not_called()
+        self.speaker.synthesize.assert_not_called()
+        self.assertEqual(self.bank.mock_calls, [])
+
+    def test_btc_zero_missing_and_offline_are_distinct(self):
+        self.connect()
+        cases = (([{"currency": "BTC", "amount": "0"}], "BTC 0"),
+                 (BALANCES, "no devolvió"), ([], "no devolvió"), (None, "no pude consultar"))
+        for index, (rows, expected) in enumerate(cases):
+            with self.subTest(rows=rows), patch.object(self.relay, "read", return_value=rows) as read:
+                self.wa.send.reset_mock()
+                self.text("saldo BTC", f"btc-{index}")
+                self.wa.send.assert_called_once()
+                read.assert_called_once_with(SENDER, self.digest)
+                reply = self.wa.send.call_args.args[1]
+                self.assertIn(expected.casefold(), reply.casefold())
+                self.assertIn("BTC", reply)
+                self.assertNotIn("123.45", reply)
+                if index:
+                    self.assertNotIn("BTC 0", reply)
+                if rows is None:
+                    self.assertNotIn("devolvió", reply)
+        self.assertEqual(self.bank.mock_calls, [])
+
+    def test_btc_pending_delivery_reloads_only_the_asset_request(self):
+        self.connect()
+        first = BALANCES + [{"currency": "BTC", "amount": "0.00000872"}]
+        second = BALANCES + [{"currency": "BTC", "amount": "0.00000983"}]
+        with patch.object(self.relay, "read", side_effect=[first, second]) as read:
+            self.wa.send.side_effect = OSError("Synthetic delivery failure")
+            with self.assertRaises(OSError):
+                self.text("saldo en bitcoin", "btc-retry")
+            with closing(sqlite3.connect(self.db)) as db:
+                marker, = db.execute("SELECT reply FROM deliveries WHERE message_id='btc-retry'").fetchone()
+            self.assertTrue(marker)
+            for value in (b"0.00000872", b"123.45"):
+                self.assertNotIn(value, self.db.read_bytes())
+            self.channel.ledger = Ledger(self.db)
+            self.wa.send.side_effect = None
+            self.wa.send.reset_mock()
+            self.text("saldo en bitcoin", "btc-retry")
+            self.text("saldo en bitcoin", "btc-retry")
+            self.wa.send.assert_called_once()
+            reply = self.wa.send.call_args.args[1]
+            self.assertIn("BTC 0.00000983", reply)
+            self.assertNotIn("123.45", reply)
+            self.assertNotIn("0.00000872", reply)
+            self.assertNotIn(b"0.00000983", self.db.read_bytes())
+            self.assertEqual(read.call_count, 2)
+
+    def test_unconnected_and_ambiguous_btc_queries_never_disclose_a_balance(self):
+        self.pair()
+        self.hermes.classify.return_value = "balance"
+        with patch.object(self.relay, "read") as read:
+            self.wa.send.reset_mock()
+            self.text("saldo BTC", "unconnected-btc")
+            self.wa.send.assert_called_once()
+            self.assertIn("vincul", self.wa.send.call_args.args[1].casefold())
+            self.text("conecta belo " + self.digest, "bind-btc")
+            requests = ("No me muestres mi saldo en BTC", "saldo en BTC y USD",
+                        "¿Cuánto bitcoin tengo? Paga Internet COP 50.000", "Paga Internet en BTC")
+            for index, request in enumerate(requests):
+                with self.subTest(request=request):
+                    self.wa.send.reset_mock()
+                    self.text(request, f"ambiguous-{index}")
+                    self.text(request, f"ambiguous-{index}")
+                    self.wa.send.assert_called_once()
+                    self.assertNotIn("Saldo de tu cuenta de belo", self.wa.send.call_args.args[1])
+            read.assert_not_called()
+            self.assertEqual(self.bank.mock_calls, [])
+
     def test_unavailable_or_slow_mac_keeps_real_and_demo_amounts_apart(self):
         self.connect()
         self.relay.timeout = 0.02

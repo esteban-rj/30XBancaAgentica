@@ -70,6 +70,8 @@ The legacy configuration and workflows are available at revision `e93c179` for o
 
 Start the connector and authorize `account:read` in a browser on the Mac. The paired phone selects this connector by sending the command printed in its Terminal. Each `saldo` requests a fresh balance. [Mac setup and verification](docs/belo-local.md)
 
+To check how much bitcoin the account holds, ask **“¿Cuál es mi saldo en BTC?”** by text or voice. The reply shows only the BTC amount reported by belo, or says when belo returns no BTC entry.
+
 ```mermaid
 sequenceDiagram
     actor Phone as Paired WhatsApp user
@@ -87,7 +89,7 @@ sequenceDiagram
     Phone->>Meta: Send conecta belo with the printed digest
     Meta->>Gateway: Signed message through the webhook tunnel
     Gateway->>Gateway: Bind this connector to the paired phone
-    Phone->>Meta: Send saldo by text or voice
+    Phone->>Meta: Ask for all balances or the BTC balance by text or voice
     Meta->>Gateway: Signed balance request
     alt Connector available and authorized
         Connector->>Gateway: Poll over the private connection
@@ -95,7 +97,7 @@ sequenceDiagram
         Connector->>Belo: Read the authenticated balance tool
         Belo-->>Connector: Available balances by currency
         Connector->>Gateway: Return amounts for this request
-        Gateway->>Meta: Send belo balances as text
+        Gateway->>Meta: Return the requested balances as text
     else Offline, expired or unreadable balance
         Gateway->>Meta: Report that the balance is unavailable
     end
