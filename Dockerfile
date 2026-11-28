@@ -1,6 +1,15 @@
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+
+FROM runtime AS local
+RUN apt-get update && apt-get install -y --no-install-recommends opus-tools && rm -rf /var/lib/apt/lists/*
+RUN install -d -o 10000 -g 10000 -m 0700 /data
+COPY banking /app/banking
+COPY gateway /app/gateway
+USER 10000:10000
+
+FROM runtime AS base
 RUN python -m pip install --no-cache-dir boto3==1.44.13
 
 FROM base AS payments

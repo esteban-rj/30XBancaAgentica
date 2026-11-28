@@ -49,3 +49,13 @@ jobs:
           for scenario in check.py check_openai.py; do
             docker run --rm --network none --cpus=0.5 --memory=1g --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" --env PYTHONPATH=/app banking-service "/voice-smoke/$scenario"
           done
+
+  local-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify local payments and webhook ingress
+        run: python3 scripts/check_local_compose.py

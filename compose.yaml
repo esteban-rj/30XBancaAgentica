@@ -1,0 +1,112 @@
+name: banca-30x-local
+
+x-app: &app
+  image: banca-30x-local-app:dev
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  init: true
+
+services:
+  payments:
+    <<: *app
+    restart: unless-stopped
+    build:
+      context: .
+      target: local
+    command: [python, -m, banking.server, --db, /data/wallet.sqlite3, --port, "8080"]
+    environment:
+      BANK_LOCAL_COMPOSE: "1"
+      BANK_OWNER_SECRET: ${BANK_OWNER_SECRET:?Run the local setup first}
+      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [wallet:/data]
+    networks: [wallet]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    <<: *app
+    restart: unless-stopped
+    pull_policy: never
+    command: [python, -m, gateway, serve]
+    environment:
+      GATEWAY_SETUP_MODE: "1"
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_PORT: "8081"
+      GATEWAY_DB: /data/gateway.sqlite3
+      BANK_API_URL: http://payments:8080
+      BANK_PUBLIC_URL: http://127.0.0.1:8080
+      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
+      WHATSAPP_CLOUD_VERIFY_TOKEN: ${WHATSAPP_CLOUD_VERIFY_TOKEN:?Run the local setup first}
+      WHATSAPP_CLOUD_APP_SECRET: ${WHATSAPP_CLOUD_APP_SECRET:-}
+      WHATSAPP_CLOUD_PHONE_NUMBER_ID: ${WHATSAPP_CLOUD_PHONE_NUMBER_ID:-}
+      WHATSAPP_CLOUD_ACCESS_TOKEN: ${WHATSAPP_CLOUD_ACCESS_TOKEN:-}
+      WHATSAPP_GRAPH_VERSION: ${WHATSAPP_GRAPH_VERSION:-}
+      GATEWAY_STT_PROVIDER: ${GATEWAY_STT_PROVIDER:-auto}
+      OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+    ports: ["127.0.0.1:8081:8081"]
+    volumes: [gateway:/data]
+    networks: [wallet, connector, origin]
+    depends_on:
+      payments: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ingress:
+    image: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
+    restart: unless-stopped
+    entrypoint: [nginx]
+    command: [-g, "daemon off;"]
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes: [./deploy/local/nginx.conf:/etc/nginx/nginx.conf:ro]
+    networks: [origin, edge]
+    depends_on:
+      gateway: {condition: service_healthy}
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: [tunnel, --protocol, http2, --loglevel, fatal, --metrics, "0.0.0.0:20241", --url, "http://ingress:8082"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [edge]
+    depends_on: [ingress]
+    restart: unless-stopped
+
+  connector:
+    <<: *app
+    pull_policy: never
+    profiles: [connector]
+    entrypoint: [python, -m, banking.local_connector]
+    command: [--register]
+    environment:
+      BELO_CONNECTOR_MODE: compose
+      BELO_CLIENT_ID: ${BELO_CLIENT_ID:-}
+    ports: ["127.0.0.1:8765:8765"]
+    volumes: [connector:/data]
+    networks: [connector]
+    depends_on:
+      gateway: {condition: service_healthy}
+
+networks:
+  wallet: {}
+  connector: {}
+  origin: {internal: true}
+  edge: {}
+
+volumes:
+  wallet: {}
+  gateway: {}
+  connector: {}

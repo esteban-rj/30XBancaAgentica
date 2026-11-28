@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .channel import Channel, Ledger, Webhook
 from .clients import BankAPI, BedrockIntent, Hermes, WhatsApp
 from .connector import POLL, RESULT, connector_bearer
+from .openai_speech import OpenAIDirectTranscriber
 from .sol import SolSpeaker, SolTranscriber
 
 
@@ -50,6 +51,8 @@ def handler_for(webhook):
                 return self.respond(404, "Not found")
             limit = MAX_BODY
             if connector_request:
+                if webhook.channel is None:
+                    return self.respond(503, "WhatsApp gateway setup is incomplete")
                 authorization = self.headers.get_all("Authorization", [])
                 bearer = connector_bearer(authorization[0]) if len(authorization) == 1 else None
                 if not bearer:
@@ -85,6 +88,60 @@ def handler_for(webhook):
     return Handler
 
 
+def audit_event(event, **counts):
+    print(json.dumps({"event": event, **counts}), flush=True)
+
+
+def configure_webhook(ledger, stack):
+    setup = os.getenv("GATEWAY_SETUP_MODE") == "1"
+    phone = os.getenv("WHATSAPP_CLOUD_PHONE_NUMBER_ID", "")
+    token = os.getenv("WHATSAPP_CLOUD_ACCESS_TOKEN", "")
+    version = os.getenv("WHATSAPP_GRAPH_VERSION", "")
+    secret = os.getenv("WHATSAPP_CLOUD_APP_SECRET", "")
+    verify = os.getenv("WHATSAPP_CLOUD_VERIFY_TOKEN", "")
+    audit = audit_event if setup else None
+    if not all((phone, token, version, secret)):
+        if not setup:
+            raise ValueError("Configure the Meta phone ID, API version, access token and app secret.")
+        return Webhook(secret, verify, phone, None, setup_mode=True, audit=audit)
+    whatsapp = WhatsApp(phone, token, version, audit=audit)
+    bank = BankAPI(os.environ["BANK_API_URL"], os.environ["BANK_SERVICE_TOKEN"])
+    provider = os.getenv("GATEWAY_STT_PROVIDER", "")
+    if setup and provider in ("", "auto"):
+        provider = "openai-direct" if os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip() else "off"
+    provider = provider or "hermes"
+    tts_provider = os.getenv("GATEWAY_TTS_PROVIDER") or "off"
+    if provider not in ("hermes", "openai", "openai-direct", "off", "sol") or tts_provider not in ("off", "sol"):
+        raise ValueError("Unsupported gateway speech provider.")
+    if provider == "openai" and not os.getenv("HERMES_PYTHON"):
+        raise ValueError("OpenAI transcription requires the Hermes runtime.")
+    hermes = None
+    if os.environ.get("HERMES_PYTHON"):
+        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"),
+                        stt_provider="openai" if provider == "openai" else "hermes")
+    classifier = hermes
+    if not hermes and os.getenv("GATEWAY_BEDROCK_MODEL"):
+        import boto3
+
+        classifier = BedrockIntent(boto3.client("bedrock-runtime"), os.environ["GATEWAY_BEDROCK_MODEL"])
+    transcriber = hermes
+    speaker = None
+    if provider == "openai-direct":
+        transcriber = OpenAIDirectTranscriber(os.getenv("OPENAI_TRANSCRIPTION_API_KEY"))
+    if "sol" in (provider, tts_provider):
+        from buildsol import Sol
+
+        sol = stack.enter_context(Sol(api_key=os.environ["SOL_API_KEY"], timeout=60, max_retries=0))
+        if provider == "sol":
+            transcriber = SolTranscriber(sol)
+        if tts_provider == "sol":
+            speaker = SolSpeaker(sol, os.getenv("SOL_VOICE_ID"))
+    channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker)
+    if provider == "off":
+        channel.transcriber = None
+    return Webhook(secret, verify, phone, channel, audit=audit)
+
+
 def main():
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest="action", required=True)
@@ -116,37 +173,8 @@ def main():
     if args.action == "disconnect":
         ledger.disconnect()
         return
-    phone = os.environ["WHATSAPP_CLOUD_PHONE_NUMBER_ID"]
-    whatsapp = WhatsApp(phone, os.environ["WHATSAPP_CLOUD_ACCESS_TOKEN"], os.environ["WHATSAPP_GRAPH_VERSION"])
-    bank = BankAPI(os.environ["BANK_API_URL"], os.environ["BANK_SERVICE_TOKEN"])
-    provider = os.getenv("GATEWAY_STT_PROVIDER", "hermes")
-    tts_provider = os.getenv("GATEWAY_TTS_PROVIDER", "off")
-    if provider not in ("hermes", "openai", "sol") or tts_provider not in ("off", "sol"):
-        raise ValueError("Unsupported gateway speech provider.")
-    if provider == "openai" and not os.getenv("HERMES_PYTHON"):
-        raise ValueError("OpenAI transcription requires the Hermes runtime.")
-    hermes = None
-    if os.environ.get("HERMES_PYTHON"):
-        hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"], os.getenv("HERMES_BEDROCK_MODEL"),
-                        stt_provider="openai" if provider == "openai" else "hermes")
-    classifier = hermes
-    if not hermes and os.getenv("GATEWAY_BEDROCK_MODEL"):
-        import boto3
-
-        classifier = BedrockIntent(boto3.client("bedrock-runtime"), os.environ["GATEWAY_BEDROCK_MODEL"])
     with ExitStack() as stack:
-        transcriber = hermes
-        speaker = None
-        if "sol" in (provider, tts_provider):
-            from buildsol import Sol
-
-            sol = stack.enter_context(Sol(api_key=os.environ["SOL_API_KEY"], timeout=60, max_retries=0))
-            if provider == "sol":
-                transcriber = SolTranscriber(sol)
-            if tts_provider == "sol":
-                speaker = SolSpeaker(sol, os.getenv("SOL_VOICE_ID"))
-        channel = Channel(ledger, bank, whatsapp, classifier, os.environ["BANK_PUBLIC_URL"], transcriber, speaker)
-        webhook = Webhook(os.environ["WHATSAPP_CLOUD_APP_SECRET"], os.environ["WHATSAPP_CLOUD_VERIFY_TOKEN"], phone, channel)
+        webhook = configure_webhook(ledger, stack)
         address = (os.getenv("GATEWAY_HOST", "127.0.0.1"), int(os.getenv("GATEWAY_PORT", "8081")))
         server = stack.enter_context(ThreadingHTTPServer(address, handler_for(webhook)))
         server.serve_forever()

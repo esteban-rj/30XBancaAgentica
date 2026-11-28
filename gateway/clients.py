@@ -53,16 +53,44 @@ class BankAPI:
 
 
 class WhatsApp:
-    def __init__(self, phone_id, token, version, transport=request):
+    def __init__(self, phone_id, token, version, transport=request, *, audit=None):
         if not re.fullmatch(r"[0-9]+", phone_id) or not re.fullmatch(r"v[0-9]+\.[0-9]+", version):
             raise ValueError("Invalid Graph API version or phone number ID.")
         self.phone_id = phone_id
         self.token = token
         self.base = "https://graph.facebook.com/" + version
         self.transport = transport
+        self.audit = audit
+
+    def send_message(self, body):
+        url = self.base + "/" + self.phone_id + "/messages"
+        if not self.audit:
+            self.transport(url, self.token, body)
+            return
+        try:
+            result = self.transport(url, self.token, body)
+        except HTTPError as error:
+            code = 0
+            try:
+                value = json.loads(error.read(4096))["error"]["code"]
+                if type(value) is int and 0 <= value <= 99999999:
+                    code = value
+            except (ValueError, OSError, KeyError, TypeError, RecursionError):
+                pass
+            self.audit("meta_reply_error", http_status=error.code, graph_code=code)
+            raise OSError("Meta rejected the message.") from None
+        except (OSError, ValueError):
+            self.audit("meta_reply_error", http_status=0, graph_code=0)
+            raise OSError("Meta delivery was not confirmed.") from None
+        messages = result.get("messages") if isinstance(result, dict) else None
+        if not (isinstance(messages, list) and len(messages) == 1 and isinstance(messages[0], dict)
+                and isinstance(messages[0].get("id"), str) and messages[0]["id"]):
+            self.audit("meta_reply_error", http_status=0, graph_code=0)
+            raise OSError("Meta delivery was not confirmed.")
+        self.audit("meta_reply_accepted", messages=1)
 
     def send(self, sender, text):
-        self.transport(self.base + "/" + self.phone_id + "/messages", self.token, {
+        self.send_message({
             "messaging_product": "whatsapp", "to": sender, "type": "text",
             "text": {"body": text, "preview_url": False}
         })
@@ -83,7 +111,7 @@ class WhatsApp:
         media_id = result.get("id")
         if not isinstance(media_id, str) or not media_id.isdigit():
             raise ValueError("Meta did not return a media ID.")
-        self.transport(base + "/messages", self.token, {
+        self.send_message({
             "messaging_product": "whatsapp", "to": sender, "type": "audio", "audio": {"id": media_id, "voice": True},
         })
 

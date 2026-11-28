@@ -243,23 +243,28 @@ def live_balance_reply(balances, spanish):
 
 
 class Webhook:
-    def __init__(self, secret, verify_token, phone_id, channel):
-        if not all((secret, verify_token, phone_id)):
+    def __init__(self, secret, verify_token, phone_id, channel, *, setup_mode=False, audit=None):
+        if not verify_token or not setup_mode and not all((secret, phone_id, channel)):
             raise ValueError("Webhook credentials and recipient phone ID are required.")
-        self.secret = secret.encode()
+        self.secret = secret.encode() if secret else None
         self.verify_token = verify_token.encode()
         self.phone_id = phone_id
         self.channel = channel
+        self.audit = audit
 
     def challenge(self, query):
         values = parse_qs(query)
         token = values.get("hub.verify_token", [""])[0].encode()
         challenge = values.get("hub.challenge")
         if values.get("hub.mode") == ["subscribe"] and hmac.compare_digest(token, self.verify_token) and challenge:
+            if self.audit:
+                self.audit("meta_webhook_verified", challenges=1)
             return 200, challenge[0]
         return 403, "Forbidden"
 
     def receive(self, body, signature):
+        if not self.secret or not self.phone_id:
+            return 503, "Webhook credentials are not configured"
         expected = "sha256=" + hmac.new(self.secret, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected.encode(), (signature or "").encode()):
             return 403, "Forbidden"
@@ -268,18 +273,40 @@ class Webhook:
             if payload.get("object") != "whatsapp_business_account":
                 return 400, "Invalid webhook object"
             messages = []
+            changes = 0
+            statuses = {"sent": 0, "delivered": 0, "read": 0, "failed": 0}
+            failures = {}
             for entry in payload["entry"]:
                 for change in entry["changes"]:
                     if change.get("field") != "messages":
                         continue
                     value = change["value"]
                     if value.get("metadata", {}).get("phone_number_id") == self.phone_id:
+                        changes += 1
+                        if self.audit:
+                            for item in value.get("statuses", []):
+                                status = item.get("status") if isinstance(item, dict) else None
+                                if isinstance(status, str) and status in statuses:
+                                    statuses[status] += 1
+                                if status == "failed" and isinstance(item.get("errors"), list):
+                                    for error in item["errors"]:
+                                        code = error.get("code") if isinstance(error, dict) else None
+                                        if type(code) is int and 0 <= code <= 99999999 and (code in failures or len(failures) < 8):
+                                            failures[code] = failures.get(code, 0) + 1
                         for message in value.get("messages", []):
                             if not isinstance(message, dict):
                                 return 400, "Invalid message"
                             messages.append(message)
         except (ValueError, AttributeError, KeyError, TypeError, RecursionError):
             return 400, "Invalid webhook"
+        if self.audit:
+            self.audit("meta_webhook_signed", matching_changes=changes, messages=len(messages),
+                       text=sum(m.get("type") == "text" for m in messages),
+                       audio=sum(m.get("type") == "audio" for m in messages), **statuses)
+            for code, count in failures.items():
+                self.audit("meta_delivery_error", graph_code=code, failures=count)
+        if messages and self.channel is None:
+            return 503, "WhatsApp sending credentials are not configured"
         for message in messages:
             self.channel.handle(message)
         return 200, "OK"

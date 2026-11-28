@@ -59,6 +59,16 @@ ASSETS = {
 }
 
 
+class ComposeAccess(HostedAccess):
+    hosted = False
+    cookie_name = "bank_local_owner"
+
+
+def service_route(method, path):
+    return ((method == "GET" and (path == "/api/state" or path.startswith("/api/operations/"))) or
+            (method == "POST" and path == "/api/proposals"))
+
+
 def operation_response(operation):
     result = dict(operation)
     if result["status"] == "pending":
@@ -115,7 +125,7 @@ class BankingHandler(BaseHTTPRequestHandler):
                 return
         session = access.session_from(self.headers.get("Cookie", ""))
         if not session:
-            if access.hosted:
+            if isinstance(access, HostedAccess):
                 raise RequestError(401, "Sign in with the account owner's key.")
             raise RequestError(401, "Open the owner's sign-in link from the demo server.")
         if write and not equal_token(self.headers.get("X-CSRF-Token", ""), access.csrf_for(session)):
@@ -138,13 +148,16 @@ class BankingHandler(BaseHTTPRequestHandler):
                 marked_public = True
         if not marked_public and host not in self.server.allowed_hosts:
             raise RequestError(403, "Invalid demo host.")
+        if isinstance(access, ComposeAccess) and host == self.server.service_host:
+            if not (service_route(self.command, path) and
+                    equal_token(self.headers.get("Authorization", ""), "Bearer " + access.service_token)):
+                raise RequestError(403, "Internal access requires a service credential.")
         if access.hosted and not marked_public:
             if host == self.server.public_host:
                 if self.server.trust_api_gateway or self.headers.get_all("X-Forwarded-Proto", []) != ["https"]:
                     raise RequestError(403, "A secure connection is required.")
             elif not (equal_token(self.headers.get("Authorization", ""), "Bearer " + access.service_token)
-                      and (path in ("/api/state", "/api/proposals")
-                           or (self.command == "GET" and path.startswith("/api/operations/")))):
+                      and service_route(self.command, path)):
                 raise RequestError(403, "Internal access requires a service credential.")
         if self.command == "GET":
             if path == "/health":
@@ -207,7 +220,7 @@ class BankingHandler(BaseHTTPRequestHandler):
         try:
             self.route()
         except RequestError as exc:
-            self.reply(exc.status, {"error": str(exc), "owner_login": self.server.access.hosted and exc.status == 401})
+            self.reply(exc.status, {"error": str(exc), "owner_login": isinstance(self.server.access, HostedAccess) and exc.status == 401})
         except WalletUnavailable:
             self.reply(503, {"error": "Wallet temporarily unavailable. Retry this request."})
         except KeyError:
@@ -219,13 +232,18 @@ class BankingHandler(BaseHTTPRequestHandler):
     do_POST = handle_request
 
 
-def create_server(path, port=8080, service_token=""):
+def create_server(path, port=8080, service_token="", *, owner_secret=None):
+    access = ComposeAccess(owner_secret, service_token) if owner_secret is not None else DemoAccess(service_token)
+    address = "0.0.0.0" if owner_secret is not None else "127.0.0.1"
     ledger = Ledger(str(path))
-    server = ThreadingHTTPServer(("127.0.0.1", port), BankingHandler)
+    server = ThreadingHTTPServer((address, port), BankingHandler)
     server.ledger = ledger
-    server.access = DemoAccess(service_token)
+    server.access = access
     server.belo = None
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
+    if owner_secret is not None:
+        server.service_host = f"payments:{server.server_port}"
+        server.allowed_hosts.add(server.service_host)
     return server
 
 
@@ -260,8 +278,10 @@ def main():
         server = create_hosted_server(os.environ, args.port)
     else:
         args.db.parent.mkdir(parents=True, exist_ok=True)
-        server = create_server(args.db, args.port, os.environ.get("BANK_SERVICE_TOKEN", ""))
-        print(f"Open the owner sign-in link within 10 minutes:\nhttp://127.0.0.1:{server.server_port}/#login={server.access.login_key}", flush=True)
+        owner = os.getenv("BANK_OWNER_SECRET", "") if os.getenv("BANK_LOCAL_COMPOSE") == "1" else None
+        server = create_server(args.db, args.port, os.environ.get("BANK_SERVICE_TOKEN", ""), owner_secret=owner)
+        if owner is None:
+            print(f"Open the owner sign-in link within 10 minutes:\nhttp://127.0.0.1:{server.server_port}/#login={server.access.login_key}", flush=True)
     with server:
         try:
             server.serve_forever()

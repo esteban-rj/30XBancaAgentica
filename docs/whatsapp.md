@@ -5,56 +5,50 @@
 1. Sign in to **Meta for Developers → My Apps → Create App**. Select **Connect with customers through WhatsApp**, choose a business portfolio, and open **WhatsApp → API Setup**. In the use-case dashboard this is **Customize → Start using the API**. [Meta setup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
 2. Select the test sender in **From**. Add your WhatsApp number to **To** using its country code and verify it. Use **Send message** to deliver Meta's sample, then reply from your phone. Save the **Phone Number ID**, **WhatsApp Business Account ID** (WABA ID) and Graph API version displayed in the sample request.
 3. Click **Generate access token** in **API Setup** and accept access for the test business. Keep the temporary token's expiry in mind when scheduling the demo. Copy **App secret** from **App settings → Basic → Show**. [Meta access tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens)
-4. Generate a random webhook verification token and save it in a password manager. The same value goes into the application configuration and Meta's webhook setup.
 
-## Configure the GitHub dev environment
+## Start Docker Compose on the Mac
 
-Open **Settings → Environments → dev** in the project repository. Enter these names exactly. Put secret values in environment secrets. [Project environments](https://github.com/esteban-rj/30XBancaAgentica/settings/environments)
+Use a running Docker engine with Compose v2. Run the commands from the project root. For the isolated Colima profile `banca`, set `export DOCKER_CONTEXT=colima-banca` in each Terminal window first. Docker Desktop users can use their existing context.
 
-| Setting | Kind | Source and purpose |
-| --- | --- | --- |
-| `WHATSAPP_CLOUD_PHONE_NUMBER_ID` | Variable | The sending number's numeric **Phone Number ID** from Meta. |
-| `WHATSAPP_GRAPH_VERSION` | Variable | The version in Meta's setup example, including the leading `v`. |
-| `WHATSAPP_CLOUD_ACCESS_TOKEN` | Secret | Meta access token for sending messages and accessing media. |
-| `WHATSAPP_CLOUD_APP_SECRET` | Secret | Meta app secret for verifying signatures on incoming events. |
-| `WHATSAPP_CLOUD_VERIFY_TOKEN` | Secret | Your random verification token for the initial webhook handshake. |
-| `GATEWAY_STT_PROVIDER` | Optional variable | `hermes` runs Whisper locally in the gateway. Select `openai` for the OpenAI Transcriptions API or `sol` for Sol. |
-| `OPENAI_TRANSCRIPTION_API_KEY` | Secret for `openai` | Create a project API key with permission to call `/v1/audio/transcriptions`. The gateway uses it to transcribe new voice notes from the linked WhatsApp number. [OpenAI API keys](https://platform.openai.com/api-keys) |
-| `GATEWAY_TTS_PROVIDER` | Optional variable | `sol` enables spoken replies to voice notes; `off` uses text replies. |
-| `SOL_API_KEY` | Optional secret | Required if either voice provider is `sol`. |
+1. Run `python3 scripts/local_setup.py`. It creates the private `.env` file and generates the owner key, the internal service credential and the Meta webhook verify token. On later runs it preserves supplied values. [Environment template](../.env.example)
+2. Edit `.env` locally. Populate the Meta values below using the app and test sender that will deliver the messages. Keep the private file on the Mac. GitHub environment secrets cannot be retrieved as plaintext from GitHub.
+3. Start and inspect the stack.
 
-To enable OpenAI, add the key to the GitHub **dev** environment secrets, set the environment variable `GATEWAY_STT_PROVIDER` to `openai`, and deploy the **whatsapp** component. The gateway sends the recording to `gpt-transcribe` with a Spanish language hint. OpenAI bills the API project for usage. After transcription, the gateway routes a recognized balance request to the demo wallet or the sender's linked belo connector. [OpenAI file transcription guide](https://developers.openai.com/api/docs/guides/speech-to-text)
+   ```sh
+   docker compose up -d --build
+   docker compose ps
+   python3 scripts/local_webhook.py
+   ```
 
-## Deploy and register the webhook
+   The helper obtains the temporary hostname from the tunnel, checks the public verification challenge and route isolation, then prints the URL to use in Meta. To select the isolated Colima engine explicitly, use `python3 scripts/local_webhook.py --context colima-banca`. The owner UI is available on the Mac at `http://127.0.0.1:8080`. Open it in the Mac browser and sign in with `BANK_OWNER_SECRET` from the private file.
+4. Keep Docker and the Mac running for the session. The tunnel gets a random public hostname without requiring a domain. After recreating the tunnel, run the callback helper again and enter the new URL in Meta. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
-1. Apply the project's API Gateway deploy-role update in the test account. Follow the AWS section of the [README](../README.md#plan-the-aws-foundation). AWS provides the HTTPS hostname and certificate.
-2. In **Actions → Deploy AWS dev → Run workflow**, choose branch **main**, components **whatsapp** and leave **apply** cleared. Review the plan. Repeat with **apply** selected to deploy payments and the gateway. The workflow publishes images and initializes runtime secrets during preparation. [Deploy AWS dev](https://github.com/esteban-rj/30XBancaAgentica/actions/workflows/deploy-dev.yml)
-3. Copy the actual **Owner sign-in** URL from the successful workflow and append `/whatsapp/webhook`. The full address has the form `https://<api-id>.execute-api.us-east-2.amazonaws.com/whatsapp/webhook`.
-4. In **WhatsApp → Configuration → Webhooks**, enter that callback and the same **Verify token**. Select **Verify and save**. In **Manage webhook fields**, subscribe to **messages** on the **WhatsApp Business Account** object. If real incoming messages do not arrive, verify that this app is subscribed to this WABA with `GET /<WABA-ID>/subscribed_apps` in Meta's Graph API Explorer. An authorized business administrator can subscribe it with `POST /<WABA-ID>/subscribed_apps` using the correct app and WABA. [Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview/) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)
+| Local setting | Value |
+| --- | --- |
+| `WHATSAPP_CLOUD_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION` | The sending number's numeric phone ID and the Graph API version in Meta's API Setup example. |
+| `WHATSAPP_CLOUD_ACCESS_TOKEN` | Generate a fresh token in the Meta test app. Meta rejected the token used in the previous AWS environment. The local gateway needs a valid token to reply and fetch voice media. Replace it here at expiry and run `docker compose up -d gateway`. |
+| `WHATSAPP_CLOUD_APP_SECRET` | The app secret under Meta **App settings → Basic**. The gateway uses it to verify webhook signatures. |
+| `WHATSAPP_CLOUD_VERIFY_TOKEN` | The locally generated value to enter when Meta verifies the new callback. |
+| `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Use `off` for text only. For voice notes, select `openai-direct` and supply a key authorized for audio transcription. The gateway sends the voice recording to OpenAI. The OpenAI project is billed for usage. [OpenAI audio transcription](https://developers.openai.com/api/docs/guides/speech-to-text) |
+
+## Switch the Meta callback
+
+1. Before changing Meta, save the previous callback URL and keep its verification token available to the operator. For the previous AWS test deployment, the callback is `https://9jc04w8fwh.execute-api.us-east-2.amazonaws.com/whatsapp/webhook`.
+2. Run `python3 scripts/local_webhook.py` with the active Docker context. Copy the returned **HTTPS URL including `/whatsapp/webhook`**. The loopback OAuth callback is for the Mac browser.
+3. In **Meta → WhatsApp → Configuration → Webhooks**, paste the URL and the local `WHATSAPP_CLOUD_VERIFY_TOKEN`. Choose **Verify and save**. Under **Manage webhook fields**, subscribe to `messages` on the WhatsApp Business Account. A dashboard test checks event delivery. A new message from your own test phone also checks the app subscription, sender and reply token. [Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview/)
+4. Pair the phone with the Mac gateway and send a fresh text using the steps below. Confirm the reply reaches that phone before retiring the AWS deployment. To roll back, restore the previous AWS callback and its verify token in Meta, then repeat the phone check. The two gateways have separate pairings and ledgers.
 
 ## Pair your phone and test text and voice
 
-1. On the phone you verified in Meta, open the WhatsApp conversation where the test sender sent the first message. Type `saldo`. An unlinked phone receives a request for a pairing code. If the agent returns your demo balance, your phone is already linked and you can skip to step 4.
-2. Once the agent asks for a code, open **AWS CloudShell → Ohio (us-east-2)** in the test account with operator access to the gateway table. In a fresh CloudShell checkout, run the following. Enter your **own WhatsApp number** at the prompt, including the country code, using digits only. The **Phone Number ID** in Meta identifies the business sender.
+1. In Mac Terminal, issue an invitation for the phone you verified in Meta. Replace `YOUR_NUMBER` with the user's WhatsApp number including country code and digits only. This invitation belongs to the local gateway's SQLite volume.
 
    ```sh
-   git clone --depth 1 https://github.com/esteban-rj/30XBancaAgentica.git
-   cd 30XBancaAgentica
-   read -rp 'Your WhatsApp number with country code: ' wa_sender
-   AWS_DEFAULT_REGION=us-east-2 GATEWAY_TABLE=30x-banca-dev-gateway python3 -m gateway link "$wa_sender"
+   docker compose exec gateway python -m gateway link YOUR_NUMBER
    ```
 
-3. In that same WhatsApp conversation, send `vincula CODE`, replacing `CODE` with the exact value CloudShell printed. It expires in ten minutes and works once, from the designated phone. Wait for “Este número quedó vinculado a la billetera de demostración.” Then type `saldo` to read the balance and available budget in COP.
-4. Hold the WhatsApp microphone, say **“Saldo”** and send the voice note. With transcription working, the expected reply is the same balance and budget. The default response is text. Spoken replies require the optional Sol text-to-speech configuration.
+2. In the WhatsApp chat with the Meta test sender, type `vincula CODE`, substituting the invitation from Terminal. It expires after ten minutes. From an already paired phone, continue directly to the balance check.
+3. Send a fresh `saldo`. The default reply identifies the **demo wallet**. To read your account, [authorize the belo connector](belo-local.md) and send `saldo` again. `presupuesto` reads the demo budget.
+4. With transcription enabled, hold the WhatsApp microphone and say **“saldo”**. The gateway should return the selected balance as text. A real balance reply is only verified when you receive it.
+5. For a synthetic payment, type `paga Internet COP 95.000`. Open the approval page on the Mac and review the payee, amount, fee and budget. Approve or reject as the owner. Use `estado OPERATION_ID` to request the receipt.
 
-To read your own account after pairing, [authorize the local belo connector on your Mac](belo-local.md). An opted-in phone receives the belo balance by text. The demo budget remains available with `presupuesto`.
-
-**If the first text gets no reply:** In Meta's WhatsApp setup, check the verified recipient, the `messages` field subscription and the app's subscription to the test WABA. The app dashboard shows which deliveries are available in its current publication mode. A dashboard test can succeed while phone-originated messages are unavailable. Check the gateway's access token if AWS receives the incoming message but the reply never reaches your phone. [Meta's test phone walkthrough](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
-
-**Optional payment test:** Record “Paga Internet, noventa y cinco mil pesos.” When the agent asks for the details in writing, type `paga Internet COP 95.000`. The gateway creates a synthetic proposal and returns its approval link. The authorized test-account owner can open that link, sign in with `BANK_OWNER_SECRET` from **AWS Secrets Manager → 30x-banca-dev-payments-runtime**, and review the payee, amount, fee and remaining budget before choosing **Approve payment**. Use `estado OPERATION_ID` for the receipt.
-
-To unlink your phone, send `desvincula` from the linked number. The wallet owner can also run `AWS_DEFAULT_REGION=us-east-2 GATEWAY_TABLE=30x-banca-dev-gateway python3 -m gateway disconnect` from the checkout.
-
-## Refresh a temporary Meta token
-
-The first deployment seeds **AWS Secrets Manager → 30x-banca-dev-gateway-runtime** from the GitHub values. For rotation, replace the expired `WHATSAPP_CLOUD_ACCESS_TOKEN` in that AWS secret, preserving the other keys. Update its GitHub dev secret as well and rerun the **whatsapp** workflow so ECS picks up the new secret version. Meta also supports system-user tokens for ongoing use. [Meta access tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens)
+If the phone receives no reply, check the verified recipient and token expiry in Meta, the app subscription to the test WABA, and the current tunnel URL. If `saldo` asks for pairing after migration, pair on the Mac even if the same phone was previously linked on AWS. To unlink, send `desvincula` from the paired phone. [Meta test phone setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)

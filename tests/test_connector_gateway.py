@@ -195,13 +195,15 @@ class ConnectorTests(unittest.TestCase):
         lookup = self.executor.submit(self.text, "saldo", "hybrid")
         self.active_id(lambda: self.relay.exchange(POLL, self.bearer, {}))
 
+        http_connection = http.client.HTTPConnection
+
         def loopback(host, timeout):
-            self.assertEqual(host, local_connector.GATEWAY_HOST)
-            return http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=timeout)
+            self.assertEqual(host, "127.0.0.1:8081")
+            return http_connection("127.0.0.1", server.server_port, timeout=timeout)
 
         clock = Mock(wraps=time)
         clock.sleep.side_effect = KeyboardInterrupt()
-        with patch.object(local_connector.http.client, "HTTPSConnection", side_effect=loopback), \
+        with patch.object(local_connector.http.client, "HTTPConnection", side_effect=loopback), \
                 patch.object(local_connector, "read_balances", return_value=BALANCES) as provider, \
                 patch.object(local_connector, "time", clock), redirect_stdout(io.StringIO()) as out, \
                 self.assertRaises(KeyboardInterrupt):
