@@ -6,8 +6,8 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval page, WhatsApp adapters and the deployed AWS foundation. |
-| 🟠 PENDING | Hosted service verification, phone delivery, provider consent and live financial operations. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval page and the signed WhatsApp webhook on AWS. |
+| 🟠 PENDING | Meta subscription, end-to-end phone delivery, hosted owner sign-in, provider consent and live financial operations. |
 
 ## Run the demo
 
@@ -28,7 +28,7 @@ Open the one-time sign-in URL printed in the terminal. The service listens on `1
 ```mermaid
 flowchart TB
     user["Account holder"] -->|"Text or voice note"| meta["WhatsApp Cloud API"]
-    meta -->|"Signed webhook"| gateway["WhatsApp gateway"]
+    gateway["WhatsApp gateway"]
     gateway <-->|"Transcription or intent"| hermes["Hermes adapter"]
     hermes -.->|"Text intent"| bedrock["Amazon Bedrock"]
     gateway -.->|"Optional voice transcription"| sol["Sol AI"]
@@ -40,20 +40,21 @@ flowchart TB
         cluster["ECS cluster, ECR, logs, VPC and bounded roles"]
         api["Regional API Gateway HTTPS and VPC link"]
         tasks["Internal load balancer and Fargate services"]
-        api -.-> tasks
+        api --> tasks
         db["DynamoDB payments table"]
-        cluster -.-> tasks
+        cluster --> tasks
         tasks -.-> db
     end
-    tasks -.->|"Target runtime"| gateway
-    tasks -.->|"Target runtime"| bank
+    meta -->|"Verification and signed events"| api
+    tasks -->|"/whatsapp/webhook"| gateway
+    tasks -->|"Owner and payment routes"| bank
     bank -.->|"User OAuth and quote"| belo["belo MCP"]
     user -.->|"Live quote and email code"| review["belo approval page"]
     review -.-> belo
     classDef done fill:#d7f3e4,stroke:#226749,color:#163826;
     classDef pending fill:#fff1dc,stroke:#aa5700,color:#392100;
-    class gateway,hermes,bank,sqlite,ui,cluster,db done;
-    class api,tasks,review,belo,sol,bedrock pending;
+    class gateway,hermes,bank,sqlite,ui,cluster,db,api,tasks done;
+    class review,belo,sol,bedrock pending;
 ```
 
 | Boundary | Status |
@@ -61,7 +62,7 @@ flowchart TB
 | Wallet owner | 🟢 DONE · A single-use sign-in link opens a local HttpOnly session. Browser mutations require its CSRF token. The gateway can read and propose. Only the owner can decide. |
 | Money and storage | 🟢 DONE · SQLite stores the local demo. The DynamoDB adapter supports conditional reservations and settlement across hosted replicas. A pending approval reserves budget. Rejection or expiry releases it. An uncertain outcome retains the reservation until reconciliation. |
 | WhatsApp and voice | 🟢 DONE · Signed webhook intake, sender-bound pairing, replay handling, explicit written amount confirmation, status and text replies. 🟠 PENDING · Live delivery and speech recognition, including optional Sol voice replies. |
-| AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. Terraform provisioned the VPC, isolated subnets, ECR repositories, log groups, ECS cluster, bounded task roles and DynamoDB wallet table. 🟠 PENDING · Hosted HTTPS, running tasks and owner sign-in in the test account. |
+| AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. API Gateway routes HTTPS through a private VPC link and internal load balancer to the gateway and payments tasks on Fargate. ECS uses ECR images, scoped task roles, CloudWatch Logs and DynamoDB. 🟠 PENDING · Complete a hosted owner sign-in. |
 | belo | 🟢 DONE · Read-only MCP discovery and owner OAuth with PKCE, a single-use session-bound callback and scoped token storage. 🟠 PENDING · Sandbox consent and authenticated discovery from Fargate, provider-supported quotes, approval and settlement. |
 
 The challenge accepts synthetic data and requires user-defined rules, human approval and a plain-language explanation. The submission includes a pitch, a complete operation and a public repository. [Challenge brief](https://hackradar.30x.com/recursos/banca-agentica) · [Event schedule](https://hackathon.30x.com/)
@@ -99,7 +100,7 @@ A registered public client can run the same read-only consent flow locally with 
 
 ### Plan the AWS foundation
 
-The **payments** and **whatsapp** workflow modes use a regional API Gateway HTTP API, a private VPC link, an internal load balancer and Fargate. AWS provides the phone-accessible HTTPS endpoint. The **images** mode publishes both containers to ECR. **foundation** manages the shared infrastructure. Use the deployed component set on later runs. The **whatsapp** mode includes payments. Image publishing and development secret initialization can occur before the Terraform plan.
+The **payments** and **whatsapp** workflow modes use a regional API Gateway HTTP API, a private VPC link, an internal load balancer and Fargate. The internal load balancer uses AWS's defensive HTTP desync mitigation mode. AWS provides the phone-accessible HTTPS endpoint. The **images** mode publishes both containers to ECR. **foundation** manages the shared infrastructure. Use the deployed component set on later runs. The **whatsapp** mode includes payments. Image publishing and development secret initialization can occur before the Terraform plan.
 
 The CloudFormation bootstrap grants the extra regional API Gateway permissions. An administrator can update the existing stack from a checkout of the current project in AWS CloudShell. Review the change set for the new API Gateway managed policy and its attachment to the dev deployment role, then execute it.
 
@@ -221,6 +222,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | IT-09 | Recurring-charge review and optional simulated freeze | 🟢 DONE |
 | IT-10 | Authorized belo OAuth and tool discovery from Fargate | 🟠 PENDING |
 | IT-11 | Synthetic exchange and separately approved supplier invoice | 🟢 DONE |
+| IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
 
 ## Fixes
 
@@ -229,7 +231,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Use a shared operation reference for repeated proposals and receipts. |
-| 🟠 PENDING | Verify that the deployed HTTPS webhook echoes Meta's verification challenge. |
+| 🟢 DONE | Support Meta's HTTPS verification challenge through the private load balancer. |
 | 🟠 PENDING | Verify channel delivery, live voice service and provider callbacks in the test environment. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

@@ -11,7 +11,7 @@ resource "aws_lb" "public" {
   subnets                    = local.managed_https ? values(aws_subnet.app)[*].id : values(aws_subnet.public)[*].id
   security_groups            = [aws_security_group.load_balancer[0].id]
   drop_invalid_header_fields = true
-  desync_mitigation_mode     = "strictest"
+  desync_mitigation_mode     = local.managed_https ? "defensive" : "strictest"
   preserve_host_header       = true
   idle_timeout               = 180
 
