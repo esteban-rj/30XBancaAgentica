@@ -52,8 +52,8 @@ The test WhatsApp Business Account (WABA) currently routes this app's messages t
    ```
 
 2. In the WhatsApp chat with the Meta test sender, type `vincula CODE`, substituting the invitation from Terminal. It expires after ten minutes. From an already paired phone, continue directly to the balance check.
-3. Send a fresh `saldo`. The default reply identifies the **demo wallet**. To read your account, [authorize the belo connector](belo-local.md) and send `saldo` again. `presupuesto` reads the demo budget.
+3. To read your own holdings, [authorize the belo connector](belo-local.md), then ask for your balance in your own words. For example, send **“¿Cómo ando de ether y bitcoin?”**. Without a current grant, BELOCITO can explain how to connect. To test the separate synthetic wallet, ask **“¿Qué saldo tiene la billetera de prueba?”**.
 4. With transcription enabled, hold the WhatsApp microphone and say **“saldo”**. The gateway should return the selected balance as text. A real balance reply is only verified when you receive it.
-5. For a synthetic payment, type `paga Internet COP 95.000`. Open the approval page on the Mac and review the payee, amount, fee and budget. Approve or reject as the owner. Use `estado OPERATION_ID` to request the receipt.
+5. For a synthetic payment, write the payee, exact amount and currency code, for example **“Déjame lista una propuesta para pagar Internet por 95.000 COP en la billetera de prueba”**. Open the approval page on the Mac and review the details. Approve or reject as the owner. Ask about the operation using its reference to see its status.
 
 If the phone receives no reply, check the verified recipient and token expiry in Meta, the app subscription to the test WABA, and the current tunnel URL. If `saldo` asks for pairing after migration, pair on the Mac even if the same phone was previously linked on AWS. To unlink, send `desvincula` from the paired phone. [Meta test phone setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)

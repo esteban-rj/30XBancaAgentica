@@ -58,7 +58,7 @@ class ContextTests(unittest.TestCase):
 
     def test_current_ticker_followup_refreshes_without_sending_old_data_or_widening_scope(self):
         for turn, text, ticker, expected in ((1, "Mi saldo en BTC", "BTC", "BTC 0.991701"),
-                                             (2, "¿Y en ETH?", "ETH", "ETH 18.62473")):
+                                             (2, "¿Y del otro que usa gas?", "ETH", "ETH 18.62473")):
             def model(**request):
                 messages = request["messages"]
                 wire = json.dumps(messages)
@@ -68,13 +68,13 @@ class ContextTests(unittest.TestCase):
                     if turn == 2:
                         self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
                         self.assertIn("BTC", messages[1]["content"])
-                    return tool_stream("belo_get_balances", {"currency": ticker})
+                    return tool_stream("belo_get_balances", {"scope": "assets", "assets": [ticker]})
                 return Stream(chunk(json.loads(messages[-1]["content"])["display"], "stop"))
             self.assertEqual(self.ask(turn, text, model), expected)
         self.assertEqual(self.belo.call.call_count, 2)
         def unauthorized(**request):
             if request["messages"][-1]["role"] == "user":
-                return tool_stream("belo_get_balances", {"currency": None})
+                return tool_stream("belo_get_balances", {"scope": "assets", "assets": []})
             return Stream(chunk("I need more information.", "stop"))
         self.ask(3, "¿Y?", unauthorized)
         self.assertEqual(self.belo.call.call_count, 2)
@@ -104,6 +104,17 @@ class ContextTests(unittest.TestCase):
             return Stream(chunk("Guardado.", "stop"))
         self.assertNotEqual(self.ask(2, "Sí.", model), "Guardado.")
         self.memory.call.assert_not_called()
+
+    def test_a_model_cannot_confirm_a_write_rejected_by_durable_memory(self):
+        self.ask(1, "Alquiler 92 USD mensual.", self.assistant("Entendido."))
+        def model(**request):
+            if request["messages"][-1]["role"] == "user":
+                return tool_stream("save_obligation", {"label": "Alquiler", "amount": "92",
+                                                      "currency": "USD", "recurrence": "monthly"})
+            return Stream(chunk("Guardado.", "stop"))
+        self.assertNotEqual(self.ask(2, "Recuerda el segundo plan.", model, durable=True), "Guardado.")
+        memory = FinancialMemory(PROFILE, "f" * 64, path=self.memory_file)
+        self.assertEqual(memory.call("list_obligations", {})["obligations"], [])
 
     def test_private_user_and_assistant_text_not_in_next_request(self):
         for turn, private in enumerate(("Transcripción privada: CedroAzul42", "Mi saldo es 4.12345 BTC",

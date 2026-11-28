@@ -41,7 +41,7 @@ flowchart TB
     con -->|"Loopback OAuth with PKCE"| belo["belo OAuth and MCP"]
     hermes <-->|"Discover and call authorized read tools"| belo
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
-    hermes <-->|"Tool selection and reply composition"| model["OpenAI · GPT-6.1 Terra"]
+        hermes <-->|"Interpret the message, select a tool and choose assets"| model["OpenAI · GPT-6.1 Terra"]
 ```
 
 | Boundary | Behavior |
@@ -74,7 +74,7 @@ The legacy configuration and workflows are available at revision `e93c179` for o
 
 ### How Hermes and the Python gateway handle a message
 
-The gateway verifies Meta's signature and phone pairing. It handles pairing codes, exact written demo payment proposals and approval-page instructions. BELOCITO handles ordinary text and transcribed voice. Terra chooses tools and composes the final reply.
+The gateway authenticates Meta and checks the phone pairing. Hermes sends the message or transcript, recent context and available tools to Terra. Terra interprets the request and chooses whether to answer, ask for clarification or use a tool. The Mac verifies the tool, grant and arguments before reading an account. Local memory changes require explicit consent. Only the authenticated owner can approve a demo payment.
 
 ```mermaid
 sequenceDiagram
@@ -84,6 +84,7 @@ sequenceDiagram
     participant T as OpenAI Terra
     participant B as belo MCP
     participant M as Local memory
+    participant P as Demo payments service
     W->>G: Signed text or voice message
     opt Voice note
         G->>G: Obtain transcript via OpenAI gpt-transcribe
@@ -98,7 +99,7 @@ sequenceDiagram
     alt Identity or general help
         T-->>H: Compose a conversational answer
     else Real balance
-        T-->>H: Select balance tool and requested currency
+        T-->>H: Select balance tool and requested assets or full portfolio
         H->>B: Call the authenticated balance tool
         B-->>H: Authoritative amounts
         H->>T: Result status and display marker
@@ -110,14 +111,22 @@ sequenceDiagram
         M-->>H: Profile-scoped result
         H->>T: Relevant facts for the plan
         T-->>H: Explain next steps
+    else Written demo payment request
+        T-->>H: Prepare a proposal with the stated details
+        H->>G: Submit draft for the current paired message
+        G->>G: Check payee, amount, currency and written origin
     end
     H-->>G: Final answer
+    opt Validated demo payment draft
+        G->>P: Propose using the original message ID
+        P-->>G: Operation and owner review path if pending
+    end
     G-->>W: Deliver text
 ```
 
 ### Read your belo balance from WhatsApp
 
-Authorize `account:read` on the Mac and send the connector's pairing command from the linked phone. BELOCITO verifies the provider's tool catalog for that grant. Ask **“¿Cuánto ether me queda?”** by text or voice. The agent can distinguish a reported zero, an unreported currency and an unavailable grant. Each balance lookup uses fresh provider data. [Mac setup and verification](docs/belo-local.md)
+Authorize `account:read` on the Mac and send the connector's pairing command from the linked phone. BELOCITO verifies the provider's tool catalog for that grant. Ask **“¿Cómo ando de ether y bitcoin?”** by text or voice. Terra resolves the names and requests those assets in one read. The Mac inserts the exact values returned by belo into the reply. An unreported asset is identified separately from a reported zero. [Mac setup and verification](docs/belo-local.md)
 
 ### Remember obligations and plan
 
@@ -238,6 +247,8 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-24 | Discover the live read-only MCP capability directly from Hermes after loopback consent | 🟢 DONE |
 | IT-25 | Read the linked account through the new Hermes MCP client and deliver Terra's answer to the paired WhatsApp phone | 🟢 DONE |
 | IT-26 | Resolve a reference from a text message in a subsequent voice note and clear the recent conversation on request | 🟢 DONE |
+| IT-27 | Select multiple assets by name in text and a different asset in a follow-up voice note through the authorized balance tool of a synthetic account | 🟢 DONE |
+| IT-28 | Prepare a written demo proposal in ordinary language, recover it after a delivery retry and require owner approval before settlement | 🟢 DONE |
 
 ## Fixes
 
@@ -255,5 +266,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 | 🟢 DONE | Share recent context across text and voice for the same linked session and fetch fresh balances on follow-up. |
+| 🟢 DONE | Let Terra select account reads and the requested assets from ordinary WhatsApp messages. Keep OAuth grants, validated proposal terms and payment approval in their respective services. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
