@@ -108,6 +108,10 @@ def english_request(text):
     return re.match(r"(?:i want you to )?(?:remember|save|record|store)\b", text) is not None
 
 
+class UnverifiedObligation(ValueError):
+    pass
+
+
 def stated_amount(amount, currency, text):
     spanish = not english_request(text)
     decimal_mark, group = (",", ".") if spanish else (".", ",")
@@ -145,11 +149,11 @@ def stated_date(due, text):
 
 def verify_stated_fields(args, text):
     if not mentioned(args["label"], text) or not stated_amount(args["amount"], args["currency"], text):
-        raise ValueError("Ask for the obligation label, exact amount and currency stated by the user.")
+        raise UnverifiedObligation("Ask for the obligation label, exact amount and currency stated by the user.")
     if args["due_date"] and not stated_date(args["due_date"], text):
-        raise ValueError("Ask for the exact due date including the year.")
+        raise UnverifiedObligation("Ask for the exact due date including the year.")
     if args["recurrence"] and not any(mentioned(word, text) for word in SCHEDULE_WORDS[args["recurrence"]]):
-        raise ValueError("Ask for the recurrence stated by the user.")
+        raise UnverifiedObligation("Ask for the recurrence stated by the user.")
 
 
 def descriptor(name, description, properties=None, required=()):
@@ -162,7 +166,10 @@ CATALOG = (
     descriptor("usage_summary", "Return consent and aggregate query counts. These counts describe queries, never spending."),
     descriptor("save_obligation", "Save one obligation explicitly stated by the user. Copy the short label and positive "
                "amount exactly. Ask for the currency and schedule if unclear. Supply a due date, a recurrence, or both.", {
-                   "label": {"type": "string", "maxLength": 64}, "amount": {"type": "string", "maxLength": 37},
+                   "label": {"type": "string", "maxLength": 64},
+                   "amount": {"type": "string", "maxLength": 37, "description":
+                              "Exact amount in decimal notation. Use a dot for the decimal separator and omit "
+                              "thousands separators. Spanish `72.000 COP` becomes `72000`."},
                    "currency": {"type": "string", "maxLength": 12},
                    "due_date": {"type": ["string", "null"], "description": "Calendar date YYYY-MM-DD."},
                    "recurrence": {"enum": [None, *RECURRENCES]}}, ("label", "amount", "currency")),
@@ -174,6 +181,14 @@ CATALOG = (
     descriptor("forget_memory", "Erase the user's saved obligations, usage counts and opt-in setting."),
 )
 SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in CATALOG}
+OBLIGATION_DRAFT = descriptor(
+    "prepare_obligation", "Show a draft for confirmation when the user explicitly asks to save one obligation. "
+    "Use the label, exact amount, currency, and due date or recurrence the user supplied. "
+    "A stated recurrence is sufficient without a calendar date. Ask for missing or ambiguous fields before using "
+    "this tool. Do not use it for examples, hypotheticals or refusals.",
+    {**SCHEMAS["save_obligation"]["properties"], "language": {"enum": ["es", "en"]}},
+    (*SCHEMAS["save_obligation"]["required"], "language"),
+)
 
 
 class FinancialMemory:
@@ -218,6 +233,15 @@ class FinancialMemory:
 
     def token(self, purpose):
         return hashlib.sha256(f"belocito-v1:{purpose}:{self.profile}:{self.turn}".encode("ascii")).hexdigest()
+
+    def confirm_obligation(self, terms):
+        with closing(self.connect()) as db, db:
+            return self.change(db, "save_obligation", obligation(terms))
+
+    def has_confirmed_obligation(self):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT 1 FROM receipts WHERE token=? AND profile=? AND operation='save_obligation'",
+                              (self.token("change"), self.profile)).fetchone() is not None
 
     def call(self, name, args):
         if not isinstance(name, str) or name not in SCHEMAS or type(args) is not dict:
