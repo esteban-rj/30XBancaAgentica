@@ -6,6 +6,13 @@ from banking.balance_data import balances_from_mcp, normalize_balances, pairing_
 
 
 class BalanceDataTests(unittest.TestCase):
+    def test_belo_mcp_returns_available_units_by_currency_code(self):
+        rows = [{"currencyCode": "usd", "name": "US Dollar", "decimals": 2, "available": "12.34"},
+                {"currencyCode": "BTC", "name": "Bitcoin", "decimals": 8, "available": "0.00000001"}]
+        expected = [{"currency": "USD", "amount": "12.34"}, {"currency": "BTC", "amount": "0.00000001"}]
+        self.assertEqual(balances_from_mcp({"structuredContent": {"data": rows}}), expected)
+        self.assertEqual(balances_from_mcp({"content": [{"type": "text", "text": json.dumps({"data": rows})}]}), expected)
+
     def test_structured_and_text_keep_precision_and_drop_unrelated_fields(self):
         rows = [{"currency": {"code": "BTC"}, "total": Decimal("0.000000000000000123"), "address": "private"},
                 {"currency": "USD", "balance": "321.05", "available": "16.50"}]
