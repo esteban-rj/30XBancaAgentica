@@ -170,6 +170,7 @@ class GatewayTests(unittest.TestCase):
         self.hermes.classify.return_value = "balance"
         self.receive(message("How much money is left?", "b"))
         self.bank.state.assert_called_once()
+        self.assertIn("Demo wallet balance: COP 300,000", self.wa.send.call_args.args[1])
         self.bank.status.return_value = dict(self.bank.propose.return_value, approval_path="//other.example")
         self.receive(message("status op-1", "s"))
         self.assertNotIn("other.example", self.wa.send.call_args.args[1])
@@ -207,7 +208,9 @@ class GatewayTests(unittest.TestCase):
     def test_spanish_payment_readback_balance_and_disambiguation(self):
         self.link()
         self.receive(message("SALDO", "saldo"))
-        self.assertIn("Presupuesto disponible: COP 120.000", self.wa.send.call_args.args[1])
+        self.wa.send.assert_called_with(
+            OWNER, "Saldo de la billetera de prueba: COP 300.000. Presupuesto disponible: COP 120.000."
+        )
         self.hermes.transcribe.return_value = "paga quince"
         voice = {"from": OWNER, "id": "nota", "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
         self.receive(voice)

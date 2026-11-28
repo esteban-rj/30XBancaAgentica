@@ -68,8 +68,9 @@ class HostedChannelTests(unittest.TestCase):
             channel.handle(voice)
             channel.handle(voice)
             wa.send.assert_called_once()
-            self.assertIn("COP 300.000", wa.send.call_args.args[1])
-            speaker.synthesize.assert_called_once()
+            reply = wa.send.call_args.args[1]
+            self.assertIn("Saldo de la billetera de prueba: COP 300.000", reply)
+            speaker.synthesize.assert_called_once_with(reply)
             wa.send_voice.assert_called_once()
             bank.propose.assert_not_called()
 

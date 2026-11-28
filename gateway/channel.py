@@ -148,9 +148,9 @@ class Channel:
         state = self.bank.state()
         currency = state["currency"]
         if spanish:
-            return (f"Saldo: {currency} {money(state['balance'], True)}. "
+            return (f"Saldo de la billetera de prueba: {currency} {money(state['balance'], True)}. "
                     f"Presupuesto disponible: {currency} {money(state['available_budget'], True)}.")
-        return (f"Wallet balance: {currency} {state['balance']:,}. "
+        return (f"Demo wallet balance: {currency} {state['balance']:,}. "
                 f"Available budget: {currency} {state['available_budget']:,}.")
 
     def operation(self, op, spanish=False):

@@ -69,6 +69,8 @@ The challenge accepts synthetic data and requires user-defined rules, human appr
 
 ### Connect the gateway
 
+The `saldo` and `balance` commands read the synthetic wallet. Pairing a phone grants access to that wallet. A personal belo balance requires a separate authorized provider connection.
+
 Follow the [WhatsApp test-number setup](docs/whatsapp.md) for Meta registration and AWS deployment. Once the webhook is connected, [pair your phone and test text and voice](docs/whatsapp.md#pair-your-phone-and-test-text-and-voice).
 
 Set the same `BANK_SERVICE_TOKEN` in both process environments before starting the services. The local demo uses a single linked wallet. Set the following variables for the gateway.
