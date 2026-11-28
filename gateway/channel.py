@@ -4,7 +4,7 @@ import json
 import re
 from urllib.parse import parse_qs
 
-
+from .connector import BalanceConnector
 from .store import Ledger, SENDER
 
 REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -19,10 +19,12 @@ HELP = "Send “balance”, “status OPERATION_ID”, or an exact payment reque
 NO_SPEECH = ("No pude reconocer palabras en tu nota de voz. Intenta de nuevo o escribe tu solicitud. "
              "I couldn’t recognize any speech in your voice note. Try again or type your request.")
 LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CODE” from the designated number."
+LIVE_BALANCE_ES = "\0belo.balance.es"
+LIVE_BALANCE_EN = "\0belo.balance.en"
 
 
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None):
+    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
@@ -31,6 +33,7 @@ class Channel:
         if transcriber is None and hasattr(hermes, "transcribe"):
             self.transcriber = hermes
         self.speaker = speaker
+        self.connector = connector if connector is not None else BalanceConnector()
         self.public_url = public_url.rstrip("/")
 
     def handle(self, event):
@@ -55,10 +58,19 @@ class Channel:
                 delivery["reply"] = None
                 return
             state.check()
+            live = reply in (LIVE_BALANCE_ES, LIVE_BALANCE_EN)
+            if live:
+                digest = state.binding.get("belo_connector")
+                if state.binding.get("sender") != sender or not digest:
+                    delivery["reply"] = None
+                    return
+                balances = self.connector.read(sender, digest)
+                reply = live_balance_reply(balances, reply == LIVE_BALANCE_ES)
+                state.check()
             self.whatsapp.send(sender, reply)
             delivery["reply"] = None
             generation = delivery["generation"]
-        if self.speaker and event.get("type") == "audio":
+        if not live and self.speaker and event.get("type") == "audio":
             with self.ledger.transaction() as state:
                 if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
                     self.voice_reply(sender, reply, state.check)
@@ -89,7 +101,7 @@ class Channel:
                         if spanish else "This number is now linked to the demo wallet. " + HELP)
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
         if state.binding.get("sender") != sender:
-            if command.startswith(("saldo", "paga", "estado", "presupuesto")):
+            if command.startswith(("saldo", "paga", "estado", "presupuesto", "conecta belo", "desconecta belo")):
                 return "Pide un código de vinculación al titular y escribe «vincula CÓDIGO» desde el número autorizado."
             return LINK
         if command in ("disconnect", "desvincula"):
@@ -114,14 +126,25 @@ class Channel:
         state.check()
         content = content.strip()
         command = content.casefold()
+        if command.startswith(("conecta belo", "desconecta belo")):
+            if kind == "text" and command == "desconecta belo":
+                state.bind_connector(None)
+                return "Conector de belo desvinculado. «saldo» vuelve a consultar la billetera de prueba."
+            connect = re.fullmatch(r"(?i:conecta belo) ([0-9a-f]{64})", content)
+            if kind == "text" and connect:
+                state.bind_connector(connect[1])
+                return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
+            return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
         spanish = bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero)\b", command))
         balance_query = command
         if kind == "audio":
             balance_query = command.strip(" \t\r\n.,;:!?¿¡…«»“”‘’\"'()")
-            if balance_query in ("mi saldo", "cuál es mi saldo", "mi presupuesto", "cuál es mi presupuesto"):
-                return self.balance(True)
-        if balance_query in ("balance", "budget", "saldo", "presupuesto"):
+        if balance_query in ("balance", "saldo", "mi saldo", "cuál es mi saldo", "my balance", "what is my balance"):
+            if state.binding.get("belo_connector"):
+                return LIVE_BALANCE_ES if spanish else LIVE_BALANCE_EN
             return self.balance(spanish)
+        if balance_query in ("budget", "presupuesto", "mi presupuesto", "cuál es mi presupuesto"):
+            return self.balance(spanish, budget_only=bool(state.binding.get("belo_connector")))
         status = re.fullmatch(r"(?:status|estado) ([A-Za-z0-9_-]{1,100})", content, re.IGNORECASE)
         if status:
             operation = self.bank.status(status[1])
@@ -150,14 +173,20 @@ class Channel:
             intent = self.hermes.classify(content)
             if intent == "balance":
                 state.check()
+                if state.binding.get("belo_connector"):
+                    return ("Escribe «saldo» para consultar tu cuenta de belo." if spanish else
+                            "Send “balance” to check your belo account.")
                 return self.balance(spanish)
             if intent == "payment":
                 return clarification
         return HELP_ES if spanish else HELP
 
-    def balance(self, spanish=False):
+    def balance(self, spanish=False, budget_only=False):
         state = self.bank.state()
         currency = state["currency"]
+        if budget_only:
+            return (("Presupuesto de prueba disponible: " if spanish else "Available demo budget: ") +
+                    f"{currency} {money(state['available_budget'], spanish)}.")
         if spanish:
             return (f"Saldo de la billetera de prueba: {currency} {money(state['balance'], True)}. "
                     f"Presupuesto disponible: {currency} {money(state['available_budget'], True)}.")
@@ -200,6 +229,17 @@ class Channel:
 def money(amount, spanish):
     formatted = f"{amount:,}"
     return formatted.replace(",", ".") if spanish else formatted
+
+
+def live_balance_reply(balances, spanish):
+    if balances is None:
+        return ("No pude consultar el saldo de tu cuenta de belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo»."
+                if spanish else "Your belo balance is unavailable. Check the connector on your Mac and send “balance” again.")
+    if not balances:
+        return ("Belo no devolvió saldos para tu cuenta." if spanish else "Belo returned no balances for your account.")
+    lines = ["Saldo de tu cuenta de belo:" if spanish else "Your belo account balance:"]
+    lines.extend(f"{row['currency']} {row['amount']}" for row in balances)
+    return "\n".join(lines)
 
 
 class Webhook:

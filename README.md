@@ -2,7 +2,7 @@
 
 A freelancer asks whether they can pay their internet bill. The agent shows the amount left in the services budget, the account holder approves or rejects the proposal, and the wallet issues a receipt. The demo uses synthetic funds.
 
-[Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md) · [WhatsApp setup](docs/whatsapp.md) · [Pitch](docs/submission.md)
+[Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md) · [WhatsApp setup](docs/whatsapp.md) · [Connect your belo account](docs/belo-local.md) · [Pitch](docs/submission.md)
 
 | Status | Scope |
 | --- | --- |
@@ -50,6 +50,8 @@ flowchart TB
     tasks -->|"/whatsapp/webhook"| gateway
     tasks -->|"Owner and payment routes"| bank
     bank -.->|"User OAuth and quote"| belo["belo MCP"]
+    mac["Mac · local belo connector"] -->|"Outbound HTTPS poll and result"| api
+    mac -->|"Read account balances"| belo
     user -.->|"Live quote and email code"| review["belo approval page"]
     review -.-> belo
     classDef done fill:#d7f3e4,stroke:#226749,color:#163826;
@@ -65,12 +67,13 @@ flowchart TB
 | WhatsApp and voice | 🟢 DONE · Signed voice notes reach the paired gateway and WhatsApp delivers text replies. The gateway image includes local Spanish speech recognition. Payment proposals require written details. 🟠 PENDING · Confirm the spoken balance query on the paired phone and verify optional Sol voice replies. |
 | AWS | 🟢 DONE · GitHub Actions assumes the dev Terraform role from the protected environment on main in Ohio. API Gateway routes HTTPS through a private VPC link and internal load balancer to the gateway and payments tasks on Fargate. ECS uses ECR images, scoped task roles, CloudWatch Logs and DynamoDB. 🟠 PENDING · Complete a hosted owner sign-in. |
 | belo | 🟢 DONE · Read-only MCP discovery and owner OAuth with PKCE, a single-use session-bound callback and scoped token storage. 🟠 PENDING · Sandbox consent and authenticated discovery from Fargate, provider-supported quotes, approval and settlement. |
+| Local belo connector | The Mac receives the OAuth callback and reads balances. The paired phone selects the connector in WhatsApp. 🟠 PENDING · Confirm a provider balance on the owner's phone. [Cloud and local flow](#read-your-belo-balance-from-whatsapp) |
 
 The challenge accepts synthetic data and requires user-defined rules, human approval and a plain-language explanation. The submission includes a pitch, a complete operation and a public repository. [Challenge brief](https://hackradar.30x.com/recursos/banca-agentica) · [Event schedule](https://hackathon.30x.com/)
 
 ### Connect the gateway
 
-The `saldo` and `balance` commands read the synthetic wallet. Pairing a phone grants access to that wallet. A personal belo balance requires a separate authorized provider connection.
+The paired phone uses the synthetic wallet by default. To make `saldo` or `balance` read your belo account, authorize the local connector on your Mac and link it from your paired phone. [Connect your belo account](docs/belo-local.md)
 
 Follow the [WhatsApp test-number setup](docs/whatsapp.md) for Meta registration and AWS deployment. Once the webhook is connected, [pair your phone and test text and voice](docs/whatsapp.md#pair-your-phone-and-test-text-and-voice).
 
@@ -84,7 +87,7 @@ Set the same `BANK_SERVICE_TOKEN` in both process environments before starting t
 | `WHATSAPP_CLOUD_APP_SECRET`, `WHATSAPP_CLOUD_VERIFY_TOKEN`, `WHATSAPP_GRAPH_VERSION` | Meta signing secret, webhook verification token and configured Graph API version. |
 | `HERMES_PYTHON`, `HERMES_SOURCE_ROOT` | Interpreter and trusted installed Hermes checkout. The gateway image includes the multilingual Whisper tiny model and a Spanish configuration for offline CPU transcription. |
 | `HERMES_BEDROCK_MODEL` | Optional Bedrock model accessible to the Hermes runtime. |
-| `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Select `openai` to have Hermes send a linked sender's voice note to OpenAI's `gpt-transcribe` with a Spanish language hint. The gateway uses the returned text to look up the demo balance. |
+| `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Select `openai` to have Hermes send a linked sender's voice note to OpenAI's `gpt-transcribe` with a Spanish language hint. A recognized balance request uses the wallet selected by the paired sender. |
 | `GATEWAY_STT_PROVIDER`, `SOL_API_KEY` | For Sol transcription, select `sol`, install `ffmpeg` on PATH and run `python -m pip install buildsol==0.1.1` in a Python 3.10+ gateway environment. |
 
 ```sh
@@ -137,6 +140,39 @@ terraform -chdir=infra/terraform init -backend-config="$backend_config" &&
 ```
 
 ## Use case flows
+
+### Read your belo balance from WhatsApp
+
+The account holder completes consent in a browser on the same Mac as the connector. AWS receives a balance only after a linked WhatsApp sender asks for it. The Mac initiates both HTTPS calls to AWS. [Mac setup and verification](docs/belo-local.md)
+
+```mermaid
+sequenceDiagram
+    actor Phone as Paired WhatsApp user
+    participant AWS as AWS WhatsApp gateway
+    participant Mac as Mac connector
+    participant Browser as Browser on the Mac
+    participant Belo as belo OAuth and MCP
+    Mac->>Browser: Open read-only authorization
+    Browser->>Belo: Sign in and approve account access
+    Belo-->>Browser: Redirect to the loopback callback
+    Browser->>Mac: Return the single-use code
+    Mac->>Belo: Exchange code using PKCE
+    Belo-->>Mac: Read-only access token
+    Mac-->>Phone: Owner copies the pairing command from Terminal
+    Phone->>AWS: Send conecta belo with the pairing digest
+    Phone->>AWS: Send saldo by text or voice
+    AWS->>AWS: Verify the sender and its connector binding
+    alt Connector online and authorized
+        Mac->>AWS: Poll for a balance request
+        AWS-->>Mac: Request ID
+        Mac->>Belo: Read account.balances
+        Belo-->>Mac: Account balances
+        Mac->>AWS: Return currency and amount for this request
+        AWS-->>Phone: Send the belo balances by text
+    else Connector offline or balance unavailable
+        AWS-->>Phone: Report that the real balance is unavailable
+    end
+```
 
 ### Shared flow — identity and approval
 
@@ -229,6 +265,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
 | IT-13 | Pair a verified phone, read the synthetic balance by text and repeat the request with a WhatsApp voice note | 🟠 PENDING |
 | IT-14 | Send a new WhatsApp voice note through OpenAI transcription and receive the demo balance | 🟠 PENDING |
+| IT-15 | Authorize belo on the Mac, opt in from the paired WhatsApp number and compare the reply to the same account in belo | 🟠 PENDING |
 
 ## Fixes
 
@@ -240,5 +277,6 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | 🟢 DONE | Support Meta's HTTPS verification challenge through the private load balancer. |
 | 🟢 DONE | Bundle the Spanish transcription runtime and recognize punctuation in spoken balance queries. |
 | 🟠 PENDING | Verify a spoken balance reply on the paired phone and provider callbacks in the test environment. |
+| 🟠 PENDING | Confirm the live loopback consent and balance reply with the account holder. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

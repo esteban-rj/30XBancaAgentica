@@ -13,6 +13,7 @@ FROM base AS gateway-lite
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir buildsol==0.1.1
 COPY gateway /app/gateway
+COPY banking/balance_data.py /app/banking/balance_data.py
 USER 65534:65534
 EXPOSE 8081
 CMD ["python", "-m", "gateway", "serve"]
@@ -30,6 +31,7 @@ RUN install -d -o 10000 -g 10000 /opt/banking-hermes
 COPY gateway/hermes-config.yaml /opt/banking-hermes/config.yaml
 WORKDIR /app
 COPY gateway /app/gateway
+COPY banking/balance_data.py /app/banking/balance_data.py
 ENV HERMES_SOURCE_ROOT=/opt/hermes HERMES_PYTHON=/opt/hermes/.venv/bin/python PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ENV HERMES_HOME=/opt/banking-hermes HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
 USER 10000:10000

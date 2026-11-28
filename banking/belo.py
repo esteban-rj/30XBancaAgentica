@@ -6,6 +6,7 @@ import signal
 import sys
 import time
 from contextlib import closing
+from decimal import Decimal
 
 
 HOST = "b2b.belo.app"
@@ -28,9 +29,13 @@ class UnsupportedBalanceTool(DiscoveryError):
     pass
 
 
+class AuthorizationRejected(DiscoveryError):
+    pass
+
+
 def parse_json(raw):
     try:
-        return json.loads(raw.decode("utf-8"))
+        return json.loads(raw.decode("utf-8"), parse_float=Decimal)
     except (ValueError, UnicodeError, RecursionError):
         raise DiscoveryError("Invalid JSON from provider.") from None
 
@@ -122,6 +127,8 @@ def exchange(token, message, deadline, version=None, session=None):
     with closing(http.client.HTTPSConnection(HOST, timeout=remaining_time(deadline))) as connection:
         connection.request("POST", PATH, body=json.dumps(message).encode("utf-8"), headers=headers)
         with connection.getresponse() as response:
+            if response.status in (401, 403):
+                raise AuthorizationRejected(f"Provider rejected access (HTTP {response.status}).")
             if "id" not in message:
                 if response.status != 202:
                     raise DiscoveryError(f"Provider returned HTTP {response.status} for initialization notification.")
@@ -156,20 +163,31 @@ def permits_balance_check(tool):
 
 
 def discover(token):
-    return _catalog(token, check_balance=False)
+    return _catalog(token)
+
+
+def verify_balance_tool(token):
+    _catalog(token, balance="verify")
 
 
 def check_balance_access(token):
-    return _catalog(token, check_balance=True)
+    _catalog(token, balance="read")
+    return {"confirmed": True}
 
 
-def _catalog(token, *, check_balance):
+def read_balances(token):
+    from .balance_data import balances_from_mcp
+
+    return balances_from_mcp(_catalog(token, balance="read", seconds=6))
+
+
+def _catalog(token, *, balance=None, seconds=DEADLINE):
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token):
         raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": VERSIONS[0], "capabilities": {},
         "clientInfo": {"name": "30x-capability-discovery", "version": "1.0"}}}
-    deadline = time.monotonic() + DEADLINE
+    deadline = time.monotonic() + seconds
     info, session = exchange(token, initialize, deadline)
     version = info.get("protocolVersion")
     if version not in VERSIONS:
@@ -194,17 +212,21 @@ def _catalog(token, *, check_balance):
             name = item.get("name") if isinstance(item, dict) else None
             if not isinstance(name, str) or not NAME.fullmatch(name) or token in name or name == session:
                 raise DiscoveryError("Provider returned an invalid tool name.")
-            if check_balance and name == BALANCE_TOOL:
+            if balance and name == BALANCE_TOOL:
                 if name in names:
                     raise UnsupportedBalanceTool("Provider catalog contains an ambiguous balance tool.")
                 valid_balance = permits_balance_check(item)
             names.add(name)
         cursor = result.get("nextCursor")
         if cursor is None:
-            if not check_balance:
+            if balance is None:
                 return sorted(names)
+            if BALANCE_TOOL not in names:
+                raise UnsupportedBalanceTool("The authenticated belo catalog does not include account.balances.")
             if not valid_balance:
-                raise UnsupportedBalanceTool("The provider did not advertise a compatible read-only balance tool.")
+                raise UnsupportedBalanceTool("The advertised account.balances tool lacks a compatible read-only, no-argument contract.")
+            if balance == "verify":
+                return
             call = {"jsonrpc": "2.0", "id": page + 3, "method": "tools/call",
                     "params": {"name": BALANCE_TOOL, "arguments": {}}}
             reply, _ = exchange(token, call, deadline, version, session)
@@ -214,7 +236,7 @@ def _catalog(token, *, check_balance):
                            isinstance(part.get("text"), str) and part["text"].strip() for part in reply["content"])
             if not has_text and not isinstance(reply.get("structuredContent"), dict):
                 raise DiscoveryError("The provider returned no balance result.")
-            return {"confirmed": True}
+            return reply
         if not isinstance(cursor, str) or not 1 <= len(cursor) <= 4096 or cursor in cursors:
             raise DiscoveryError("Invalid or repeated provider pagination cursor.")
         cursors.add(cursor)

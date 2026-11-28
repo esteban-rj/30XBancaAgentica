@@ -21,6 +21,11 @@ class GatewayState:
     def revoke(self):
         self.binding = {"generation": self.binding.get("generation", 0) + 1}
 
+    def bind_connector(self, digest):
+        if digest != self.binding.get("belo_connector"):
+            self.binding["belo_connector"] = digest
+            self.binding["generation"] = self.binding.get("generation", 0) + 1
+
     def redeem(self, sender, code, now):
         digest = hashlib.sha256(code.encode()).hexdigest()
         if (self.binding.get("invite") == sender and self.binding.get("expires", 0) > now
@@ -60,9 +65,11 @@ class Ledger(BindingStore):
                 message_id TEXT PRIMARY KEY, sender TEXT NOT NULL, reply TEXT
             )""")
             for table in ("binding", "deliveries"):
-                columns = db.execute(f"PRAGMA table_info({table})")
-                if "generation" not in {column[1] for column in columns}:
+                columns = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
+                if "generation" not in columns:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+                if table == "binding" and "belo_connector" not in columns:
+                    db.execute("ALTER TABLE binding ADD COLUMN belo_connector TEXT")
             db.execute("INSERT OR IGNORE INTO binding(singleton) VALUES(1)")
 
     @contextmanager
@@ -70,14 +77,14 @@ class Ledger(BindingStore):
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
-            binding = dict(db.execute("SELECT sender,invite,digest,expires,generation FROM binding").fetchone())
+            binding = dict(db.execute("SELECT sender,invite,digest,expires,generation,belo_connector FROM binding").fetchone())
             row = db.execute("SELECT sender,reply,generation FROM deliveries WHERE message_id=?", (message_id,)).fetchone()
             delivery = dict(row) if row else None
             state = GatewayState(binding.copy(), delivery.copy() if delivery else None)
             yield state
             if state.binding != binding:
-                fields = ("sender", "invite", "digest", "expires", "generation")
-                db.execute("UPDATE binding SET sender=?,invite=?,digest=?,expires=?,generation=?",
+                fields = ("sender", "invite", "digest", "expires", "generation", "belo_connector")
+                db.execute("UPDATE binding SET sender=?,invite=?,digest=?,expires=?,generation=?,belo_connector=?",
                            [state.binding.get(field) for field in fields])
                 if state.binding["generation"] != binding["generation"]:
                     db.execute("UPDATE deliveries SET reply=NULL WHERE reply IS NOT NULL")

@@ -23,7 +23,7 @@ Open **Settings → Environments → dev** in the project repository. Enter thes
 | `GATEWAY_TTS_PROVIDER` | Optional variable | `sol` enables spoken replies to voice notes; `off` uses text replies. |
 | `SOL_API_KEY` | Optional secret | Required if either voice provider is `sol`. |
 
-To enable OpenAI, add the key to the GitHub **dev** environment secrets, set the environment variable `GATEWAY_STT_PROVIDER` to `openai`, and deploy the **whatsapp** component. The gateway sends the recording to `gpt-transcribe` with a Spanish language hint. OpenAI bills the API project for usage. The wallet service reads the balance after transcription. [OpenAI file transcription guide](https://developers.openai.com/api/docs/guides/speech-to-text)
+To enable OpenAI, add the key to the GitHub **dev** environment secrets, set the environment variable `GATEWAY_STT_PROVIDER` to `openai`, and deploy the **whatsapp** component. The gateway sends the recording to `gpt-transcribe` with a Spanish language hint. OpenAI bills the API project for usage. After transcription, the gateway routes a recognized balance request to the demo wallet or the sender's linked belo connector. [OpenAI file transcription guide](https://developers.openai.com/api/docs/guides/speech-to-text)
 
 ## Deploy and register the webhook
 
@@ -46,6 +46,8 @@ To enable OpenAI, add the key to the GitHub **dev** environment secrets, set the
 
 3. In that same WhatsApp conversation, send `vincula CODE`, replacing `CODE` with the exact value CloudShell printed. It expires in ten minutes and works once, from the designated phone. Wait for “Este número quedó vinculado a la billetera de demostración.” Then type `saldo` to read the balance and available budget in COP.
 4. Hold the WhatsApp microphone, say **“Saldo”** and send the voice note. With transcription working, the expected reply is the same balance and budget. The default response is text. Spoken replies require the optional Sol text-to-speech configuration.
+
+To read your own account after pairing, [authorize the local belo connector on your Mac](belo-local.md). An opted-in phone receives the belo balance by text. The demo budget remains available with `presupuesto`.
 
 **If the first text gets no reply:** In Meta's WhatsApp setup, check the verified recipient, the `messages` field subscription and the app's subscription to the test WABA. The app dashboard shows which deliveries are available in its current publication mode. A dashboard test can succeed while phone-originated messages are unavailable. Check the gateway's access token if AWS receives the incoming message but the reply never reaches your phone. [Meta's test phone walkthrough](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
 
