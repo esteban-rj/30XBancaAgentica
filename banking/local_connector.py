@@ -85,7 +85,7 @@ def balance_result(token, request_id):
     except UnsupportedBalanceTool as error:
         message = str(error)
     except ValueError:
-        message = "The account.balances result has an unsupported currency or amount format."
+        message = "The belo balance tool returned an unsupported currency or amount format."
     except (OSError, http.client.HTTPException):
         message = "Could not reach belo to read the balance. Check the network and retry."
     except DiscoveryError:

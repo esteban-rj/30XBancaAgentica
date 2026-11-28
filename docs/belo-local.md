@@ -20,6 +20,8 @@ Use your Mac to authorize read-only access to belo and keep the connector runnin
 3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. On this same Mac, sign in to the intended account in the belo authorization page and review the `account:read` permission. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
 4. In the private WhatsApp chat with the test sender, send the full **`conecta belo …`** text printed in Terminal. The part after `belo` is a pairing digest specific to this phone number and connector run. Wait for **“Conector de belo vinculado”**. Keep provider tokens, sign-in codes and callback URLs out of chat.
 
+After sign-in, the Mac checks the authenticated catalog for the read-only balance tool. The event MCP publishes it as `belo_get_balances`. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema.
+
 ## Check the balance
 
 1. Send **`saldo`** as a new text message. Look for **“Saldo de tu cuenta de belo”** and an amount for each currency returned, or a message that belo returned no balances. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.

@@ -18,6 +18,7 @@ MAX_BYTES = 1024 * 1024
 MAX_PAGES = 32
 MAX_TOOLS = 4096
 BALANCE_TOOL = "account.balances"
+LOCAL_BALANCE_TOOLS = ("belo_get_balances", BALANCE_TOOL)
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 
@@ -167,7 +168,7 @@ def discover(token):
 
 
 def verify_balance_tool(token):
-    _catalog(token, balance="verify")
+    _catalog(token, balance="verify", tool_names=LOCAL_BALANCE_TOOLS)
 
 
 def check_balance_access(token):
@@ -178,10 +179,10 @@ def check_balance_access(token):
 def read_balances(token):
     from .balance_data import balances_from_mcp
 
-    return balances_from_mcp(_catalog(token, balance="read", seconds=6))
+    return balances_from_mcp(_catalog(token, balance="read", tool_names=LOCAL_BALANCE_TOOLS, seconds=6))
 
 
-def _catalog(token, *, balance=None, seconds=DEADLINE):
+def _catalog(token, *, balance=None, tool_names=(BALANCE_TOOL,), seconds=DEADLINE):
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token):
         raise DiscoveryError("Set BELO_ACCESS_TOKEN to a valid authorized token.")
     initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -199,7 +200,7 @@ def _catalog(token, *, balance=None, seconds=DEADLINE):
         raise DiscoveryError("Provider did not advertise tool discovery.")
     exchange(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline, version, session)
     names = set()
-    valid_balance = False
+    compatible_tools = set()
     cursors = set()
     params = {}
     for page in range(MAX_PAGES):
@@ -212,23 +213,25 @@ def _catalog(token, *, balance=None, seconds=DEADLINE):
             name = item.get("name") if isinstance(item, dict) else None
             if not isinstance(name, str) or not NAME.fullmatch(name) or token in name or name == session:
                 raise DiscoveryError("Provider returned an invalid tool name.")
-            if balance and name == BALANCE_TOOL:
+            if balance and name in tool_names:
                 if name in names:
                     raise UnsupportedBalanceTool("Provider catalog contains an ambiguous balance tool.")
-                valid_balance = permits_balance_check(item)
+                if permits_balance_check(item):
+                    compatible_tools.add(name)
             names.add(name)
         cursor = result.get("nextCursor")
         if cursor is None:
             if balance is None:
                 return sorted(names)
-            if BALANCE_TOOL not in names:
-                raise UnsupportedBalanceTool("The authenticated belo catalog does not include account.balances.")
-            if not valid_balance:
-                raise UnsupportedBalanceTool("The advertised account.balances tool lacks a compatible read-only, no-argument contract.")
+            if not names.intersection(tool_names):
+                raise UnsupportedBalanceTool("The authenticated belo catalog does not include a supported balance tool.")
+            selected = next((name for name in tool_names if name in compatible_tools), None)
+            if selected is None:
+                raise UnsupportedBalanceTool("The advertised balance tool lacks a compatible read-only, no-argument contract.")
             if balance == "verify":
                 return
             call = {"jsonrpc": "2.0", "id": page + 3, "method": "tools/call",
-                    "params": {"name": BALANCE_TOOL, "arguments": {}}}
+                    "params": {"name": selected, "arguments": {}}}
             reply, _ = exchange(token, call, deadline, version, session)
             if reply.get("isError", False) is not False or not isinstance(reply.get("content"), list):
                 raise DiscoveryError("The provider did not confirm the balance read.")
