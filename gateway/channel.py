@@ -139,7 +139,7 @@ class Channel:
                         not hmac.compare_digest(reply, agent_delivery_marker(profile, event))):
                     return
                 if agent_reply is None:
-                    agent_reply = self.reply(state, sender, message_id, event)
+                    agent_reply = self.reply(state, sender, message_id, event, retry=True)
                 if not isinstance(agent_reply, AgentReply):
                     return
                 state.check()
@@ -175,7 +175,7 @@ class Channel:
         except (OSError, ValueError, TimeoutError):
             return
 
-    def reply(self, state, sender, message_id, event):
+    def reply(self, state, sender, message_id, event, *, retry=False):
         kind = event.get("type")
         data = event.get(kind) if isinstance(kind, str) else None
         data = data if isinstance(data, dict) else {}
@@ -248,11 +248,17 @@ class Channel:
             return self.operation(operation, spanish)
         if self.agent is not None:
             profile = state.binding["agent_profile"]
-            turn = hmac.new(bytes.fromhex(profile), b"turn:" + message_id.encode(), hashlib.sha256).hexdigest()
+            profile_key = bytes.fromhex(profile)
+            turn = hmac.digest(profile_key, b"turn:" + message_id.encode(), "sha256").hex()
+            generation = state.binding.get("generation", 0)
+            session = hmac.digest(profile_key, f"belocito:conversation:v1:{generation}".encode("ascii"), "sha256").hex()
             binding = state.binding.get("belo_connector") or ""
             previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
             with self.demo_reads.open(turn, safe_text, private_reference, bool(binding), previous):
-                answer = self.agent.respond(safe_text, binding, profile, turn)
+                context = {"session": session}
+                if retry:
+                    context["retry"] = True
+                answer = self.agent.respond(safe_text, binding, profile, turn, **context)
             return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
                                          "/ BELOCITO is unavailable. Please try again."))
         if self.interpreter is not None:

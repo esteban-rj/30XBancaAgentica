@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from gateway.belocito import AgentUnavailable, PRIOR_CONNECTOR, TurnTools, respond
+from gateway.clients import BelocitoClient
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
 
@@ -200,11 +201,25 @@ class BelocitoTests(unittest.TestCase):
 
             payload = {"text": "Hello", "binding": "", "turn": TURN, "profile": PROFILE}
             try:
-                for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []}):
+                for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []},
+                            {"session": None}, {"session": ""}, {"session": PROFILE.upper()}, {"session": "f" * 63},
+                            {"retry": True}, {"retry": False}, {"session": "d" * 64, "retry": 1},
+                            {"session": "d" * 64, "retry": "true"}, {"session": "d" * 64, "retry": None}):
                     self.assertEqual(post({**payload, **bad})[0], 400)
                 responder.assert_not_called()
                 self.assertEqual(post(payload), (200, {"reply": "Hello"}))
                 responder.assert_called_once_with(**payload)
+                client = BelocitoClient("http://hermes:8090")
+                client.host = f"127.0.0.1:{server.server_port}"
+                self.assertEqual(client.respond(**payload, session="d" * 64), "Hello")
+                responder.assert_called_with(**payload, session="d" * 64)
+                for retry in (True, False):
+                    self.assertEqual(client.respond(**payload, session="d" * 64, retry=retry), "Hello")
+                    responder.assert_called_with(**payload, session="d" * 64, retry=retry)
+                for context in ({"retry": False}, {"retry": True, "session": ""},
+                                {"retry": 1, "session": "d" * 64}, {"retry": None, "session": "d" * 64}):
+                    with self.assertRaises(ValueError):
+                        client.respond(**payload, **context)
             finally:
                 server.shutdown()
                 thread.join()

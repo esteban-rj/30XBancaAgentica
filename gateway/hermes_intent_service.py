@@ -136,20 +136,26 @@ def handler_for(classify=interpret, responder=None):
                         or len(lengths) != 1 or not lengths[0].isdigit() or not 0 < int(lengths[0]) <= 49168):
                     raise ValueError
                 body = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=distinct_fields)
-                fields = {"text", "profile", "turn", "binding"} if self.path == "/respond" else {"text"}
-                if not isinstance(body, dict) or set(body) != fields:
+                if not isinstance(body, dict):
                     raise ValueError
-                text = body["text"]
-                if not isinstance(text, str) or not text.strip() or len(text) > 4096:
-                    raise ValueError
-                text.encode("utf-8")
                 if self.path == "/respond":
-                    for field in ("turn", "profile", "binding"):
+                    fields = {"text", "profile", "turn", "binding"}
+                    if body.keys() not in (fields, fields | {"session"}, fields | {"session", "retry"}):
+                        raise ValueError
+                    if "retry" in body and type(body["retry"]) is not bool:
+                        raise ValueError
+                    for field in body.keys() - {"text", "retry"}:
                         identifier = body[field]
                         if field == "binding" and identifier == "":
                             continue
                         if not isinstance(identifier, str) or not re.fullmatch(r"[a-f0-9]{64}", identifier):
                             raise ValueError
+                elif body.keys() != {"text"}:
+                    raise ValueError
+                text = body["text"]
+                if not isinstance(text, str) or not text.strip() or len(text) > 4096:
+                    raise ValueError
+                text.encode("utf-8")
             except (ValueError, RecursionError, OSError):
                 return self.reply(400, {"error": "Invalid message"})
             if not slots.acquire(blocking=False):

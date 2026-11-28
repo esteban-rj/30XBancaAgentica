@@ -36,27 +36,75 @@ class BelocitoGatewayTests(unittest.TestCase):
         self.send("different input")
         self.send("What are my obligations?", sender="573000000222")
         self.agent.respond.assert_called_once()
-        args = self.agent.respond.call_args.args
+        first = self.agent.respond.call_args
+        args = first.args
         self.assertEqual(args[:2], ("What are my obligations?", ""))
         self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", value) for value in args[2:]))
+        self.assertRegex(first.kwargs["session"], r"^[a-f0-9]{64}$")
+        self.assertNotIn("retry", first.kwargs)
         self.send("What are my obligations?")
-        self.assertEqual(self.agent.respond.call_args.args, args)
+        self.agent.respond.assert_called_with(*args, **first.kwargs, retry=True)
         self.wa.send.assert_called_with(self.sender, secret)
         self.send("What are my obligations?")
         self.assertEqual(self.agent.respond.call_count, 2)
 
-    def test_pair_profile_survives_connector_renewal_and_rotates_on_phone_repair(self):
+    def test_session_rotates_with_binding_generation_and_profile_survives_connector_renewal(self):
         self.agent.respond.return_value = "BELOCITO"
         self.send("Hola", "one")
         profile = self.agent.respond.call_args.args[2]
+        sessions = [self.agent.respond.call_args.kwargs["session"]]
         grant = "c" * 64
         self.send("conecta belo " + grant, "new")
         self.send("Hola", "two")
         self.assertEqual(self.agent.respond.call_args.args[1:3], (grant, profile))
+        sessions.append(self.agent.respond.call_args.kwargs["session"])
+        self.send("conecta belo " + grant, "same")
+        self.send("Hola", "same-generation")
+        self.assertEqual(self.agent.respond.call_args.kwargs["session"], sessions[-1])
+        self.send("desconecta belo", "disconnect-connector")
+        self.send("Hola", "three")
+        self.assertEqual(self.agent.respond.call_args.args[1:3], ("", profile))
+        sessions.append(self.agent.respond.call_args.kwargs["session"])
+        self.send("conecta belo " + grant, "reconnect-same-grant")
+        self.send("Hola", "four")
+        self.assertEqual(self.agent.respond.call_args.args[1:3], (grant, profile))
+        sessions.append(self.agent.respond.call_args.kwargs["session"])
         self.send("desvincula", "revoke")
         self.send("vincula " + self.ledger.invite(self.sender), "relink")
-        self.send("Hola", "three")
+        self.send("Hola", "five")
         self.assertNotEqual(self.agent.respond.call_args.args[2], profile)
+        sessions.append(self.agent.respond.call_args.kwargs["session"])
+        self.assertEqual(len(set(sessions)), len(sessions))
+        for session in sessions:
+            self.assertRegex(session, r"^[a-f0-9]{64}$")
+
+    def test_retry_from_previous_generation_does_not_deliver_or_run_agent(self):
+        self.agent.respond.return_value = "private synthetic reply"
+        self.wa.send.side_effect = OSError()
+        with self.assertRaises(OSError):
+            self.send("Hola", "prior")
+        self.wa.send.side_effect = None
+        self.send("conecta belo " + "c" * 64, "rotate")
+        self.wa.send.reset_mock()
+        self.send("Hola", "prior")
+        self.agent.respond.assert_called_once()
+        self.wa.send.assert_not_called()
+
+    def test_followup_voice_note_uses_the_same_conversation_as_text(self):
+        self.agent.respond.return_value = "Understood."
+        self.send("I am comparing Cedar and Maple.", "chat-text")
+        first = self.agent.respond.call_args
+        self.channel.transcriber = Mock()
+        self.channel.transcriber.transcribe.return_value = "What was the second one called?"
+        self.wa.audio.return_value = b"synthetic voice"
+        self.channel.handle({"type": "audio", "audio": {"id": "17", "mime_type": "audio/ogg"},
+                             "id": "chat-voice", "from": self.sender})
+        second = self.agent.respond.call_args
+        self.channel.transcriber.transcribe.assert_called_once_with(b"synthetic voice")
+        self.assertEqual(second.args[0], "What was the second one called?")
+        self.assertEqual(second.args[1:3], first.args[1:3])
+        self.assertNotEqual(second.args[3], first.args[3])
+        self.assertEqual(second.kwargs["session"], first.kwargs["session"])
 
     def test_prior_phone_binding_gets_a_stable_private_profile(self):
         with sqlite3.connect(self.path) as db:

@@ -27,6 +27,7 @@ flowchart TB
         tunnel["Outbound HTTPS tunnel"] --> guard["Webhook route filter"]
         guard -->|"GET or POST /whatsapp/webhook"| gw["WhatsApp gateway"]
         gw <-->|"Paired request and agent reply"| hermes["BELOCITO · Hermes"]
+        hermes <-->|"Up to six exchanges from the past 30 minutes"| recent["Conversation in RAM"]
         hermes <-->|"Confirmed obligations and optional usage counts"| memory[("SQLite · personal memory")]
         gw -->|"Service credential"| pay["Payments and owner UI"]
         pay --> ledger[("SQLite · synthetic wallet and receipts")]
@@ -88,11 +89,12 @@ sequenceDiagram
         G->>G: Obtain transcript via OpenAI gpt-transcribe
     end
     G->>H: Text and private turn scope
+    H->>H: Load recent exchanges for this pairing and account session
     opt Linked account with a current grant
         H->>B: Initialize and discover authorized tools
         B-->>H: Read-only capability catalog
     end
-    H->>T: SOUL, request and scoped tools
+    H->>T: SOUL, recent context, current request and scoped tools
     alt Identity or general help
         T-->>H: Compose a conversational answer
     else Real balance
@@ -120,6 +122,14 @@ Authorize `account:read` on the Mac and send the connector's pairing command fro
 ### Remember obligations and plan
 
 Try **“Recuerda mi arriendo de COP 800000 cada mes”**, then **“¿Qué me recomiendas para mis próximas obligaciones?”**. BELOCITO can read the facts you saved, explain which payments to prepare for and identify missing dates. To inspect or erase them, ask **“¿Qué obligaciones guardaste?”** or **“Borra mi memoria”**. Usage learning is optional. Ask **“Activa el aprendizaje de mis patrones de uso”** to enable aggregate counts, then **“¿Qué patrones de uso observas?”**. Observed queries and user-declared obligations are separate from bank transaction history. The direct balance permission does not supply a statement of past spending.
+
+### Follow up in the same chat
+
+After a text or voice note, you can refer to something you just discussed. For example, say **“Estoy comparando los planes Cedro y Olivo”**, then ask **“¿Cómo se llamaba el segundo?”**. Hermes can send Terra up to six recent exchanges from the same linked session. Each exchange expires after 30 minutes. Hermes keeps the window in RAM and starts fresh after a restart or a change in account binding. It has no WhatsApp history to import when the window starts.
+
+For a balance follow-up such as **“¿Y en ETH?”**, Hermes can remember the subject and fetch the current amount from belo. Exact balances returned by belo stay out of the conversation window. Saving or deleting an obligation requires an explicit instruction in the current message.
+
+Send **“Olvida esta conversación”** to clear the window. Obligations you explicitly saved remain in local SQLite. **“Borra mi memoria”** clears both kinds of memory.
 
 ### Shared flow — identity and approval
 
@@ -227,6 +237,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-23 | Save a synthetic obligation, use it in a later planning conversation and erase it; isolate profiles and opt-in usage counts | 🟢 DONE |
 | IT-24 | Discover the live read-only MCP capability directly from Hermes after loopback consent | 🟢 DONE |
 | IT-25 | Read the linked account through the new Hermes MCP client and deliver Terra's answer to the paired WhatsApp phone | 🟢 DONE |
+| IT-26 | Resolve a reference from a text message in a subsequent voice note and clear the recent conversation on request | 🟢 DONE |
 
 ## Fixes
 
@@ -243,5 +254,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Load the BELOCITO persona, discover authorized tools at runtime and let Terra compose ordinary WhatsApp replies. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
+| 🟢 DONE | Share recent context across text and voice for the same linked session and fetch fresh balances on follow-up. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
