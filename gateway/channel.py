@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from urllib.parse import parse_qs
 
 from .connector import BalanceConnector
@@ -21,6 +22,44 @@ NO_SPEECH = ("No pude reconocer palabras en tu nota de voz. Intenta de nuevo o e
 LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CODE” from the designated number."
 LIVE_BALANCE_ES = "\0belo.balance.es"
 LIVE_BALANCE_EN = "\0belo.balance.en"
+LIVE_BTC_ES = "\0belo.balance.btc.es"
+LIVE_BTC_EN = "\0belo.balance.btc.en"
+LIVE_BALANCE_REQUESTS = {
+    LIVE_BALANCE_ES: (True, None), LIVE_BALANCE_EN: (False, None),
+    LIVE_BTC_ES: (True, "BTC"), LIVE_BTC_EN: (False, "BTC"),
+}
+BTC_NAME = re.compile(r"\b(?:btc|b[. ]+t[. ]+c|be te ce|bitcoins?|bitcoines)\b")
+BTC_QUERY_ES = re.compile(
+    r"(?:(?:dime|dame|muestrame|consulta|(?:quiero|quisiera) saber|me (?:puedes|podrias) (?:decir|dar)"
+    r"|(?:puedes|podrias) (?:decirme|darme)) )?"
+    r"(?:(?:(?:cual|cuanto) es )?(?:mi |el )?saldo (?:en |de )?btc"
+    r"|cuantos? (?:tengo (?:de saldo )?(?:en |de )?btc|btc tengo)|(?:que|cuanto) saldo tengo en btc)"
+    r"(?: en mi (?:cuenta|billetera)(?: de belo)?)?"
+)
+BTC_QUERY_EN = re.compile(
+    r"(?:(?:(?:can|could) you )?(?:show|tell) me )?"
+    r"(?:(?:(?:what is|what's) )?(?:my )?(?:btc balance|balance (?:in )?btc)"
+    r"|how much (?:btc (?:do i have|i have)|do i have in btc))"
+    r"(?: in my (?:belo )?(?:account|wallet))?"
+)
+QUERY_PUNCTUATION = " \t\r\n.,;:!?¿¡…«»“”‘’\"'()"
+QUERY_ACCENTS = str.maketrans("áéíóú’", "aeiou'")
+
+
+def bitcoin_query(command):
+    phrase = unicodedata.normalize("NFC", command).translate(QUERY_ACCENTS)
+    phrase = " ".join(phrase.strip(QUERY_PUNCTUATION).split())
+    phrase, mentions = BTC_NAME.subn("btc", phrase)
+    if not mentions:
+        return None
+    phrase = re.sub(r"^(?:hola|hi|hey)[ ,¿¡!?.]+", "", phrase)
+    phrase = re.sub(r"^(?:por favor|porfa|please)[ ,¿¡!?.]+", "", phrase)
+    phrase = re.sub(r"[ ,¿¡!?.]+(?:por favor|porfa|please)$", "", phrase)
+    if BTC_QUERY_ES.fullmatch(phrase):
+        return LIVE_BTC_ES
+    if BTC_QUERY_EN.fullmatch(phrase):
+        return LIVE_BTC_EN
+    return "ambiguous"
 
 
 class Channel:
@@ -58,19 +97,19 @@ class Channel:
                 delivery["reply"] = None
                 return
             state.check()
-            live = reply in (LIVE_BALANCE_ES, LIVE_BALANCE_EN)
-            if live:
+            live_request = LIVE_BALANCE_REQUESTS.get(reply)
+            if live_request:
                 digest = state.binding.get("belo_connector")
                 if state.binding.get("sender") != sender or not digest:
                     delivery["reply"] = None
                     return
                 balances = self.connector.read(sender, digest)
-                reply = live_balance_reply(balances, reply == LIVE_BALANCE_ES)
+                reply = live_balance_reply(balances, *live_request)
                 state.check()
             self.whatsapp.send(sender, reply)
             delivery["reply"] = None
             generation = delivery["generation"]
-        if not live and self.speaker and event.get("type") == "audio":
+        if not live_request and self.speaker and event.get("type") == "audio":
             with self.ledger.transaction() as state:
                 if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
                     self.voice_reply(sender, reply, state.check)
@@ -101,7 +140,8 @@ class Channel:
                         if spanish else "This number is now linked to the demo wallet. " + HELP)
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
         if state.binding.get("sender") != sender:
-            if command.startswith(("saldo", "paga", "estado", "presupuesto", "conecta belo", "desconecta belo")):
+            if (command.startswith(("saldo", "paga", "estado", "presupuesto", "conecta belo", "desconecta belo")) or
+                    (len(command) <= 4096 and bitcoin_query(command) == LIVE_BTC_ES)):
                 return "Pide un código de vinculación al titular y escribe «vincula CÓDIGO» desde el número autorizado."
             return LINK
         if command in ("disconnect", "desvincula"):
@@ -136,9 +176,16 @@ class Channel:
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
         spanish = bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero)\b", command))
+        bitcoin = bitcoin_query(command)
+        if bitcoin in (LIVE_BTC_ES, LIVE_BTC_EN):
+            if state.binding.get("belo_connector"):
+                return bitcoin
+            return ("Para consultar tu saldo de BTC, vincula tu cuenta de belo con el comando «conecta belo» de tu Mac."
+                    if bitcoin == LIVE_BTC_ES else
+                    "To check your BTC balance, link your belo account using the “conecta belo” command from your Mac.")
         balance_query = command
         if kind == "audio":
-            balance_query = command.strip(" \t\r\n.,;:!?¿¡…«»“”‘’\"'()")
+            balance_query = command.strip(QUERY_PUNCTUATION)
         if balance_query in ("balance", "saldo", "mi saldo", "cuál es mi saldo", "my balance", "what is my balance"):
             if state.binding.get("belo_connector"):
                 return LIVE_BALANCE_ES if spanish else LIVE_BALANCE_EN
@@ -169,6 +216,9 @@ class Channel:
             return self.operation(operation, spanish)
         if command.startswith(("pay", "pag")):
             return clarification
+        if bitcoin == "ambiguous":
+            return ("Para consultar solo BTC, escribe «saldo en BTC»." if spanish else
+                    "To check BTC only, send “BTC balance”.")
         if self.hermes:
             intent = self.hermes.classify(content)
             if intent == "balance":
@@ -231,10 +281,20 @@ def money(amount, spanish):
     return formatted.replace(",", ".") if spanish else formatted
 
 
-def live_balance_reply(balances, spanish):
+def live_balance_reply(balances, spanish, currency=None):
     if balances is None:
+        if currency == "BTC":
+            return ("No pude consultar tu saldo de BTC en belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo en BTC»."
+                    if spanish else "Your BTC balance is unavailable. Check the connector on your Mac and send “BTC balance” again.")
         return ("No pude consultar el saldo de tu cuenta de belo. Comprueba el conector en tu Mac y vuelve a enviar «saldo»."
                 if spanish else "Your belo balance is unavailable. Check the connector on your Mac and send “balance” again.")
+    if currency == "BTC":
+        for row in balances:
+            if row["currency"] == currency:
+                heading = "Saldo de BTC en tu cuenta de belo:" if spanish else "Your belo BTC balance:"
+                return f"{heading}\nBTC {row['amount']}"
+        return ("Belo no devolvió un saldo en BTC para tu cuenta." if spanish else
+                "Belo did not report a BTC balance for your account.")
     if not balances:
         return ("Belo no devolvió saldos para tu cuenta." if spanish else "Belo returned no balances for your account.")
     lines = ["Saldo de tu cuenta de belo:" if spanish else "Your belo account balance:"]
