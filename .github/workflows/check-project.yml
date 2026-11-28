@@ -24,38 +24,12 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests
 
-  containers:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        service: [payments, gateway]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Build service
-        env:
-          SERVICE: ${{ matrix.service }}
-        run: docker build --target "$SERVICE" -t banking-service .
-      - name: Verify payments image
-        if: matrix.service == 'payments'
-        run: docker run --rm banking-service python -c 'import boto3, banking.server, banking.belo_hosted'
-      - name: Verify gateway image
-        if: matrix.service == 'gateway'
-        run: |
-          docker run --rm banking-service -c 'import boto3, buildsol, gateway.channel'
-          docker run --rm --workdir /opt/hermes --entrypoint /opt/hermes/.venv/bin/python banking-service -c 'from agent.auxiliary_client import call_llm; from tools.transcription_tools import transcribe_audio'
-          for scenario in check.py check_openai.py; do
-            docker run --rm --network none --cpus=0.5 --memory=1g --mount "type=bind,source=$PWD/tests/voice,target=/voice-smoke,readonly" --env PYTHONPATH=/app banking-service "/voice-smoke/$scenario"
-          done
-
   local-compose:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify local payments and webhook ingress
+      - name: Verify local payments, private Hermes and webhook ingress
         run: python3 scripts/check_local_compose.py

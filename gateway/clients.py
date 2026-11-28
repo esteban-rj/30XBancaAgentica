@@ -1,10 +1,12 @@
 import hmac
+import http.client
 import json
 import os
 import re
 import secrets
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -28,6 +30,69 @@ def request(url, token, body=None, *, binary=False, limit=2 * 1024 * 1024, conte
         if len(raw) > limit:
             raise ValueError("Upstream response exceeds limit.")
         return raw if binary else json.loads(raw)
+
+
+class HermesIntentClient:
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def interpret(self, text):
+        result = None
+        if not isinstance(text, str) or not 0 < len(text) <= 4096:
+            return None
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=18)) as connection:
+                connection.request("POST", "/interpret", json.dumps({"text": text}).encode(),
+                                   {"Content-Type": "application/json"})
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        body = response.read(2049)
+                        if len(body) <= 2048:
+                            result = json.loads(body)
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("hermes_intent", received=int(isinstance(result, dict)))
+        return result if isinstance(result, dict) else None
+
+
+class BelocitoClient:
+    _omitted = object()
+
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted):
+        result = None
+        payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        if session is not None:
+            payload["session"] = session
+        if retry is not self._omitted:
+            if type(retry) is not bool or not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{64}", session):
+                raise ValueError("A retry flag requires a boolean and a valid session.")
+            payload["retry"] = retry
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=36)) as conn:
+                conn.request("POST", "/respond", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+                with conn.getresponse() as response:
+                    body = response.read(32769)
+                    if response.status == 200 and len(body) <= 32768:
+                        value = json.loads(body)
+                        if isinstance(value, dict) and set(value) == {"reply"}:
+                            reply = value["reply"]
+                            if isinstance(reply, str) and 0 < len(reply.strip()) <= 4096 and "\x00" not in reply:
+                                result = reply.strip()
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("belocito_reply", received=int(result is not None))
+        return result
 
 
 class BankAPI:
