@@ -6,8 +6,8 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 | Status | Scope |
 | --- | --- |
-| 🟢 DONE | Four synthetic banking scenarios, owner approval, WhatsApp sender verification and read-only belo balance discovery. |
-| 🟠 PENDING | Move the Meta callback to the Mac and confirm a new WhatsApp balance reply from the local installation. Retire the AWS development deployment after the cutover. |
+| 🟢 DONE | Four synthetic banking scenarios, owner approval and read-only belo balance discovery. The test WhatsApp Business Account routes messages to the Mac. An unpaired phone receives the pairing prompt. |
+| 🟠 PENDING | Confirm a balance reply to the paired phone by text and voice. Decide the Meta app default callback, AWS data retention and retirement of the deployed AWS resources. |
 
 ## Run the demo
 
@@ -58,7 +58,11 @@ flowchart TB
 
 ### Legacy AWS development environment
 
-The previous deployment uses Ohio API Gateway, an internal load balancer, ECS and DynamoDB. The Mac starts with a separate local ledger and phone binding. The existing AWS webhook serves as the rollback destination until the Mac receives a real WhatsApp message and the paired phone receives the expected reply. AWS cleanup and any protected data export or removal are separate steps after cutover. [Cutover and rollback](docs/whatsapp.md#switch-the-meta-callback) · [AWS Terraform](infra/terraform) · [Legacy deployment workflow](.github/workflows/deploy-dev.yml)
+The Mac uses its own SQLite ledger and phone binding. The test WhatsApp Business Account (WABA) directs this app's messages to the Mac with a per-account callback override. The app-level default and any other subscriptions require separate review. [Callback settings and rollback](docs/whatsapp.md#switch-the-meta-callback)
+
+🟠 PENDING · Confirm the paired-phone text and voice replies. Before retiring the previous AWS deployment, verify where the app-level default points, decide which AWS data to retain, verify any required backup and inventory the remaining resources in Ohio. Repository cleanup and live decommissioning have separate completion checks.
+
+The legacy configuration and workflows are available at revision `e93c179` for operators maintaining the previous deployment. [AWS infrastructure and IAM template](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/infra) · [GitHub Actions workflows](https://github.com/esteban-rj/30XBancaAgentica/tree/e93c179026d663e5802bb4e4fbd4218db6ede3e8/.github/workflows)
 
 ## Use case flows
 
@@ -175,7 +179,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 
 Run `python3 scripts/check_local_compose.py` with the project's Docker context to exercise payments and signed webhook delivery in an isolated Compose project using synthetic credentials.
 
-Before moving the callback, run `docker compose exec -T gateway python -m gateway verify-meta` to check the configured number, access token and app secret against Meta. [Cutover steps](docs/whatsapp.md#switch-the-meta-callback)
+After rotating Meta credentials, run `docker compose exec -T gateway python -m gateway verify-meta` to check the configured number, access token and app secret against Meta. [Cutover steps](docs/whatsapp.md#switch-the-meta-callback)
 
 | ID | Scenario | Status |
 | --- | --- | --- |
@@ -194,6 +198,8 @@ Before moving the callback, run `docker compose exec -T gateway python -m gatewa
 | IT-13 | Pair a verified phone, read the synthetic balance by text and repeat the request with a WhatsApp voice note | 🟠 PENDING |
 | IT-14 | Send a new WhatsApp voice note through OpenAI transcription and receive the demo balance | 🟠 PENDING |
 | IT-15 | Authorize belo on the Mac, opt in from the paired WhatsApp number and compare the reply to the same account in belo | 🟠 PENDING |
+| IT-16 | Verify the Meta phone credential and app-secret proof, receive an unpaired sender through the test WABA override and deliver the pairing prompt | 🟢 DONE |
+| IT-17 | Transcribe a synthetic Spanish balance request with OpenAI from the local gateway | 🟢 DONE |
 
 ## Fixes
 
@@ -202,8 +208,8 @@ Before moving the callback, run `docker compose exec -T gateway python -m gatewa
 | 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Use a shared operation reference for repeated proposals and receipts. |
-| 🟢 DONE | Support Meta's HTTPS verification challenge through the private load balancer. |
-| 🟢 DONE | Bundle the Spanish transcription runtime and recognize punctuation in spoken balance queries. |
+| 🟢 DONE | Serve Meta's HTTPS verification challenge through the Mac's webhook-only tunnel. |
+| 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
 | 🟠 PENDING | Verify the Mac webhook cutover with a new voice note and a reply to the paired phone. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟠 PENDING | Confirm the live WhatsApp balance reply with the account holder. |
