@@ -12,7 +12,7 @@ def main():
             from tools.transcription_tools import transcribe_audio
 
             response = transcribe_audio(data["file"])
-            answer = response.get("transcript", "") if response.get("success") else ""
+            answer = response.get("transcript") if response.get("success") else None
         elif action == "classify":
             from agent.auxiliary_client import call_llm
 

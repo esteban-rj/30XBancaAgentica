@@ -1,0 +1,11 @@
+security:
+  allow_lazy_installs: false
+stt:
+  enabled: true
+  provider: local
+  local:
+    model: /opt/whisper/tiny
+    device: cpu
+    compute_type: int8
+    language: es
+    initial_prompt: "Saldo, presupuesto, estado de un pago y beneficiario."

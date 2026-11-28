@@ -16,6 +16,8 @@ CLARIFY_ES = "Escribe el beneficiario, la moneda y el valor exacto. Por ejemplo,
 HELP_ES = "Escribe «saldo», «estado ID_OPERACIÓN» o una solicitud como «paga Internet COP 95.000»."
 CLARIFY = "Please type the payee, currency and exact amount. For example, send “pay Internet COP 50000”."
 HELP = "Send “balance”, “status OPERATION_ID”, or an exact payment request such as “pay Internet COP 95000”."
+NO_SPEECH = ("No pude reconocer palabras en tu nota de voz. Intenta de nuevo o escribe tu solicitud. "
+             "I couldn’t recognize any speech in your voice note. Try again or type your request.")
 LINK = "Ask the demo wallet owner for a single-use pairing code. Send “link CODE” from the designated number."
 
 
@@ -103,13 +105,22 @@ class Channel:
             if not isinstance(media_id, str) or not re.fullmatch(r"[0-9]{1,40}", media_id):
                 return CLARIFY
             content = self.transcriber.transcribe(self.whatsapp.audio(media_id))
+            if content is None:
+                return "La transcripción no está disponible. Intenta más tarde o escribe tu solicitud."
+            if isinstance(content, str) and not content.strip():
+                return NO_SPEECH
         if not isinstance(content, str) or not content or len(content) > 4096:
             return HELP_ES + " / " + HELP
         state.check()
         content = content.strip()
         command = content.casefold()
         spanish = bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero)\b", command))
-        if command in ("balance", "budget", "saldo", "presupuesto"):
+        balance_query = command
+        if kind == "audio":
+            balance_query = command.strip(" \t\r\n.,;:!?¿¡…«»“”‘’\"'()")
+            if balance_query in ("mi saldo", "cuál es mi saldo", "mi presupuesto", "cuál es mi presupuesto"):
+                return self.balance(True)
+        if balance_query in ("balance", "budget", "saldo", "presupuesto"):
             return self.balance(spanish)
         status = re.fullmatch(r"(?:status|estado) ([A-Za-z0-9_-]{1,100})", content, re.IGNORECASE)
         if status:
