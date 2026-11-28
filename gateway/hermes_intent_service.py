@@ -1,9 +1,11 @@
 import json
 import logging
 import os
+import re
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import BoundedSemaphore
+from queue import Empty, SimpleQueue
+from threading import BoundedSemaphore, Thread
 
 from .intent import ACTIONS, validate_intent
 
@@ -100,7 +102,7 @@ def interpret(text, call=None):
         raise InterpretationUnavailable from None
 
 
-def handler_for(classify=interpret):
+def handler_for(classify=interpret, responder=None):
     slots = BoundedSemaphore(4)
 
     class Handler(BaseHTTPRequestHandler):
@@ -126,7 +128,7 @@ def handler_for(classify=interpret):
             self.reply(404, {"error": "Unknown route"})
 
         def do_POST(self):
-            if self.path != "/interpret":
+            if self.path not in ("/interpret", "/respond"):
                 return self.reply(404, {"error": "Unknown route"})
             try:
                 lengths = self.headers.get_all("Content-Length", [])
@@ -134,16 +136,26 @@ def handler_for(classify=interpret):
                         or len(lengths) != 1 or not lengths[0].isdigit() or not 0 < int(lengths[0]) <= 49168):
                     raise ValueError
                 body = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=distinct_fields)
-                if not isinstance(body, dict) or set(body) != {"text"}:
+                fields = {"text", "profile", "turn", "binding"} if self.path == "/respond" else {"text"}
+                if not isinstance(body, dict) or set(body) != fields:
                     raise ValueError
                 text = body["text"]
                 if not isinstance(text, str) or not text.strip() or len(text) > 4096:
                     raise ValueError
                 text.encode("utf-8")
+                if self.path == "/respond":
+                    for field in ("turn", "profile", "binding"):
+                        identifier = body[field]
+                        if field == "binding" and identifier == "":
+                            continue
+                        if not isinstance(identifier, str) or not re.fullmatch(r"[a-f0-9]{64}", identifier):
+                            raise ValueError
             except (ValueError, RecursionError, OSError):
                 return self.reply(400, {"error": "Invalid message"})
             if not slots.acquire(blocking=False):
                 return self.reply(503, {"error": "Interpretation unavailable"})
+            if self.path == "/respond":
+                return self.agent_response(body)
             try:
                 value = classify(text)
             except InterpretationUnavailable:
@@ -151,6 +163,25 @@ def handler_for(classify=interpret):
             finally:
                 slots.release()
             self.reply(200, value)
+
+        def agent_response(self, body):
+            from .belocito import TURN_SECONDS, respond
+            result = SimpleQueue()
+
+            def run():
+                try:
+                    result.put((200, {"reply": (responder or respond)(**body)}))
+                except Exception:
+                    result.put((503, {"error": "Agent unavailable"}))
+                finally:
+                    slots.release()
+
+            Thread(target=run, daemon=True).start()
+            try:
+                status, value = result.get(timeout=TURN_SECONDS)
+            except Empty:
+                status, value = 503, {"error": "Agent unavailable"}
+            self.reply(status, value)
 
     return Handler
 

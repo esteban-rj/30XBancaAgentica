@@ -3,10 +3,12 @@ import hmac
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from urllib.parse import parse_qs
 
 from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
+from .demo_tools import DemoReadWindow
 from .intent import REFERENCE, prepare_message, validate_intent
 from .store import Ledger, SENDER
 
@@ -77,8 +79,19 @@ def live_request_for(marker):
     return None
 
 
+@dataclass
+class AgentReply:
+    text: str
+
+
+def agent_delivery_marker(profile, event):
+    kind = event["type"]
+    data = json.dumps([kind, event.get(kind)], sort_keys=True, separators=(",", ":")).encode()
+    return "\0belocito." + hmac.new(bytes.fromhex(profile), data, hashlib.sha256).hexdigest()
+
+
 class Channel:
-    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None, interpreter=None):
+    def __init__(self, ledger, bank, whatsapp, hermes, public_url, transcriber=None, speaker=None, connector=None, interpreter=None, agent=None):
         self.ledger = ledger
         self.bank = bank
         self.whatsapp = whatsapp
@@ -89,6 +102,8 @@ class Channel:
         self.speaker = speaker
         self.connector = connector if connector is not None else BalanceConnector()
         self.interpreter = interpreter
+        self.agent = agent
+        self.demo_reads = DemoReadWindow(bank, self.connector)
         self.public_url = public_url.rstrip("/")
 
     def handle(self, event):
@@ -98,9 +113,13 @@ class Channel:
             return
         if not isinstance(message_id, str) or not 0 < len(message_id) <= 256:
             return
+        agent_reply = None
         with self.ledger.transaction(message_id) as state:
             if state.delivery is None:
                 reply = self.reply(state, sender, message_id, event)
+                if isinstance(reply, AgentReply):
+                    agent_reply = reply
+                    reply = agent_delivery_marker(state.binding["agent_profile"], event)
                 state.delivery = {"sender": sender, "reply": reply, "generation": state.binding.get("generation", 0)}
             elif state.delivery["sender"] != sender:
                 return
@@ -114,7 +133,18 @@ class Channel:
                 return
             state.check()
             live_request = live_request_for(reply)
-            if reply.startswith("\0") and not live_request:
+            if reply.startswith("\0belocito."):
+                profile = state.binding.get("agent_profile")
+                if (not self.agent or not profile or state.binding.get("sender") != sender or
+                        not hmac.compare_digest(reply, agent_delivery_marker(profile, event))):
+                    return
+                if agent_reply is None:
+                    agent_reply = self.reply(state, sender, message_id, event)
+                if not isinstance(agent_reply, AgentReply):
+                    return
+                state.check()
+                reply = agent_reply.text
+            elif reply.startswith("\0") and not live_request:
                 delivery["reply"] = None
                 return
             if live_request:
@@ -128,7 +158,7 @@ class Channel:
             self.whatsapp.send(sender, reply)
             delivery["reply"] = None
             generation = delivery["generation"]
-        if not live_request and self.speaker and event.get("type") == "audio":
+        if not agent_reply and not live_request and self.speaker and event.get("type") == "audio":
             with self.ledger.transaction() as state:
                 if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
                     self.voice_reply(sender, reply, state.check)
@@ -216,6 +246,15 @@ class Channel:
             amount = int(amount.replace("," if not spanish else ".", ""))
             operation = self.bank.propose(request_id, payee, amount, "COP")
             return self.operation(operation, spanish)
+        if self.agent is not None:
+            profile = state.binding["agent_profile"]
+            turn = hmac.new(bytes.fromhex(profile), b"turn:" + message_id.encode(), hashlib.sha256).hexdigest()
+            binding = state.binding.get("belo_connector") or ""
+            previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
+            with self.demo_reads.open(turn, safe_text, private_reference, bool(binding), previous):
+                answer = self.agent.respond(safe_text, binding, profile, turn)
+            return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
+                                         "/ BELOCITO is unavailable. Please try again."))
         if self.interpreter is not None:
             return self.semantic_reply(state, safe_text, private_reference, spanish)
         bitcoin = bitcoin_query(command)

@@ -22,72 +22,102 @@ def ingress_response(method, path, body=None, headers=None):
 
 
 def probe_hermes():
-    if os.environ.get("HERMES_INTENT_URL") != "http://hermes:8090":
+    if os.environ.get("HERMES_AGENT_URL") != "http://hermes:8090":
         raise ValueError("The gateway is not configured to use the Compose Hermes service.")
     with closing(http.client.HTTPConnection("hermes", 8090, timeout=5)) as conn:
         conn.request("GET", "/health")
         with conn.getresponse() as response:
             if response.status != 200 or json.loads(response.read(2048)) != {"status": "ok"}:
                 raise ValueError("Hermes is unavailable on the private gateway connection.")
-        body = json.dumps({"text": "What is my balance?"})
+        body = json.dumps({"text": "What is my balance?", "binding": "", "profile": "1" * 64, "turn": "2" * 64})
         headers = {"Content-Type": "application/json"}
-        conn.request("POST", "/interpret", body, headers)
+        conn.request("POST", "/respond", body, headers)
         with conn.getresponse() as response:
             if response.status != 503:
                 raise ValueError("Hermes must report provider unavailability without an API key.")
-    if ingress_response("POST", "/interpret", body, headers)[0] != 404:
-        raise ValueError("The public webhook ingress exposed the Hermes endpoint.")
+    for path in ("/respond", "/interpret", "/whatsapp/agent/demo-read"):
+        if ingress_response("POST", path, body, headers)[0] != 404:
+            raise ValueError("The public webhook ingress exposed a private agent endpoint.")
 
 
 def hermes_provider_contract():
     import httpx
-    from agent.auxiliary_client import call_llm
+    from gateway.belocito import respond
+    from gateway.belocito_memory import FinancialMemory
     from gateway.hermes_intent_service import InterpretationUnavailable, interpret
 
-    if not callable(call_llm) or os.getenv("OPENAI_API_KEY"):
-        raise ValueError("Use the real Hermes runtime with empty provider credentials for this test.")
     key = "synthetic-openai-credential"
-    model = "gpt-5.4-mini"
-    message = "Mi saldo de bitcoin"
+    model = "gpt-6.1-terra"
+    if os.getenv("OPENAI_API_KEY") or os.getenv("HERMES_OPENAI_MODEL", model) != model:
+        raise ValueError("Run the isolated Hermes smoke test with Terra and empty provider credentials.")
+    message = "Remember rent 12 USD monthly"
+    profile, turn = "1" * 64, "2" * 64
+    fields = {"label": "rent", "amount": "12", "currency": "USD", "recurrence": "monthly"}
+    tool = {"id": "call_smoke", "type": "function",
+            "function": {"name": "save_obligation", "arguments": json.dumps(fields)}}
+    answer = "I saved your monthly rent obligation."
+    intent_message = "Mi saldo de bitcoin"
     intent = {"action": "asset_balance", "currency": "BTC", "reference": None, "language": "es"}
-    chunk = {"id": "synthetic", "object": "chat.completion.chunk", "created": 1, "model": model,
-             "choices": [{"index": 0, "delta": {"content": json.dumps(intent)}, "finish_reason": "stop"}]}
-    stream = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+
+    def stream(delta, reason):
+        chunk = {"id": "synthetic", "object": "chat.completion.chunk", "created": 1, "model": model,
+                 "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
+
+    responses = iter([stream({"tool_calls": [{**tool, "index": 0}]}, "tool_calls"),
+                      stream({"content": answer}, "stop"), stream({"content": json.dumps(intent)}, "stop"),
+                      httpx.Response(401, json={"error": {"message": "Synthetic credential rejected"}})])
     requests = []
 
     def transport(_transport, request):
-        requests.append(request)
-        if len(requests) == 1:
-            return httpx.Response(200, content=stream, headers={"Content-Type": "text/event-stream"})
-        return httpx.Response(401, json={"error": {"message": "Synthetic credential rejected"}})
+        body = json.loads(request.content)
+        if (request.method != "POST" or str(request.url) != "https://api.openai.com/v1/chat/completions"
+                or request.headers.get("Authorization") != "Bearer " + key or body.get("model") != model
+                or body.get("stream") is not True or body.get("store") is not False):
+            raise ValueError("Unexpected model, credential, or transport settings for Hermes.")
+        requests.append(body)
+        return next(responses)
 
-    with patch.dict(os.environ, {"OPENAI_API_KEY": key, "HERMES_OPENAI_MODEL": model}), \
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "OPENAI_API_KEY": key, "HERMES_OPENAI_MODEL": model, "BELOCITO_DB": str(Path(directory) / "memory.sqlite3")}), \
             patch.object(httpx.HTTPTransport, "handle_request", transport):
-        try:
-            result = interpret(message)
-        except InterpretationUnavailable as error:
-            detail = f"Hermes rejected the synthetic success response after {len(requests)} requests."
-            raise ValueError(detail) from error.__context__
-        if result != intent:
+        if respond(message, "", profile, turn) != answer or len(requests) != 2:
+            raise ValueError("Hermes did not use a tool and return its final reply.")
+        initial, follow_up = requests
+        functions = {spec["function"]["name"] for spec in initial.get("tools", [])}
+        if ("save_obligation" not in functions or "belo_get_balances" in functions
+                or initial["messages"][-1] != {"role": "user", "content": message}
+                or initial.get("parallel_tool_calls") is not False):
+            raise ValueError("Hermes advertised an unexpected set of capabilities for this unlinked request.")
+        assistant, result = follow_up["messages"][-2:]
+        if (assistant.get("role") != "assistant" or assistant.get("tool_calls") != [tool]
+                or result.get("role") != "tool" or result.get("tool_call_id") != tool["id"]):
+            raise ValueError("Hermes did not correlate the memory result with the provider tool call.")
+        saved = json.loads(result["content"])
+        memory = FinancialMemory(profile, turn)
+        rows = memory.call("list_obligations", {})["obligations"]
+        if (saved.get("saved") is not True or not saved.get("id")
+                or rows != [{**fields, "due_date": None, "id": saved["id"]}]):
+            raise ValueError("The provider did not receive the result of the real isolated financial memory tool.")
+
+        if interpret(intent_message) != intent:
             raise ValueError("Hermes did not decode the streamed synthetic intent.")
         try:
-            interpret(message)
+            interpret(intent_message)
         except InterpretationUnavailable:
             pass
         else:
             raise ValueError("Hermes must report unavailability after a provider denial.")
-    if len(requests) != 2:
-        raise ValueError("Expected one OpenAI request per interpretation.")
-    for request in requests:
-        body = json.loads(request.content)
+    if len(requests) != 4:
+        raise ValueError("Unexpected number of model requests from the agent and intent classifier.")
+    for body in requests[2:]:
         schema = body["response_format"]["json_schema"]
-        if (request.method != "POST" or str(request.url) != "https://api.openai.com/v1/chat/completions"
-                or request.headers.get("Authorization") != "Bearer " + key or body["model"] != model
-                or body.get("stream") is not True or body.get("store") is not False or body.get("tools")
-                or body.get("max_completion_tokens") != 180 or body["messages"][-1] != {"role": "user", "content": message}
+        if (body.get("tools") or body.get("max_completion_tokens") != 180
+                or body["messages"][-1] != {"role": "user", "content": intent_message}
                 or body["response_format"]["type"] != "json_schema" or schema["strict"] is not True
                 or set(schema["schema"]["properties"]) != set(intent)):
-            raise ValueError("Unexpected request from Hermes to the OpenAI transport.")
+            raise ValueError("Unexpected legacy structured intent request.")
 
 
 def probe():

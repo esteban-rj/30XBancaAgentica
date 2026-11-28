@@ -59,6 +59,34 @@ class HermesIntentClient:
         return result if isinstance(result, dict) else None
 
 
+class BelocitoClient:
+    def __init__(self, url, audit=None):
+        if url != "http://hermes:8090":
+            raise ValueError("Use the private Compose Hermes endpoint.")
+        self.host = urlsplit(url).netloc
+        self.audit = audit
+
+    def respond(self, text, binding, profile, turn):
+        result = None
+        payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        try:
+            with closing(http.client.HTTPConnection(self.host, timeout=36)) as conn:
+                conn.request("POST", "/respond", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+                with conn.getresponse() as response:
+                    body = response.read(32769)
+                    if response.status == 200 and len(body) <= 32768:
+                        value = json.loads(body)
+                        if isinstance(value, dict) and set(value) == {"reply"}:
+                            reply = value["reply"]
+                            if isinstance(reply, str) and 0 < len(reply.strip()) <= 4096 and "\x00" not in reply:
+                                result = reply.strip()
+        except (http.client.HTTPException, OSError, ValueError, RecursionError):
+            pass
+        if self.audit:
+            self.audit("belocito_reply", received=int(result is not None))
+        return result
+
+
 class BankAPI:
     def __init__(self, url, token, transport=request):
         self.url = url.rstrip("/")

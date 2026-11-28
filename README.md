@@ -1,6 +1,6 @@
 # 30X Agentic Banking
 
-A freelancer asks whether they can pay their internet bill. The agent shows the amount left in the services budget, the account holder approves or rejects the proposal, and the wallet issues a receipt. The demo uses synthetic funds.
+**BELOCITO** is the WhatsApp assistant for a linked belo account. Its [SOUL](gateway/SOUL.md) defines how it explains balances, remembers obligations and helps the owner plan. In the separate demo wallet, a freelancer asks whether they can pay their internet bill. The agent shows the amount left in the services budget, the account holder approves or rejects the proposal, and the wallet issues a receipt. The demo uses synthetic funds.
 
 [Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md) · [WhatsApp setup](docs/whatsapp.md) · [Connect your belo account](docs/belo-local.md) · [Pitch](docs/submission.md)
 
@@ -11,7 +11,7 @@ A freelancer asks whether they can pay their internet bill. The agent shows the 
 
 ## Run the demo
 
-Docker Compose on the Mac runs the payments service, WhatsApp gateway and Hermes interpreter. Start Docker on the Mac, open Terminal in this checkout and use the [local setup instructions](docs/whatsapp.md). To read a personal balance, also [authorize the belo connector](docs/belo-local.md). Keep the Mac awake while receiving WhatsApp messages.
+Docker Compose on the Mac runs the payments service, WhatsApp gateway and BELOCITO on Hermes. Start Docker on the Mac, open Terminal in this checkout and use the [local setup instructions](docs/whatsapp.md). To read a personal balance, also [authorize the belo connector](docs/belo-local.md). Keep the Mac awake while receiving WhatsApp messages.
 
 Open the Compose owner UI on the Mac at `http://127.0.0.1:8080` and sign in with the owner key from the private `.env`. Choose **Check budget** to compare the COP 95,000 internet bill with the synthetic services budget. **Approve payment** issues a receipt. A second bill for COP 40,000 exceeds the remaining monthly limit.
 
@@ -26,19 +26,21 @@ flowchart TB
     subgraph mac["Mac · Docker Compose"]
         tunnel["Outbound HTTPS tunnel"] --> guard["Webhook route filter"]
         guard -->|"GET or POST /whatsapp/webhook"| gw["WhatsApp gateway"]
-        gw <-->|"Request text and structured intent"| hermes["Hermes Agent"]
+        gw <-->|"Paired request and agent reply"| hermes["BELOCITO · Hermes"]
+        hermes <-->|"Confirmed obligations and optional usage counts"| memory[("SQLite · personal memory")]
         gw -->|"Service credential"| pay["Payments and owner UI"]
         pay --> ledger[("SQLite · synthetic wallet and receipts")]
         gw --> binding[("SQLite · phone binding and deliveries")]
-        con["belo connector"] -->|"Poll and return balance"| gw
+        con["belo connector"] -->|"Scoped grant in memory via private socket"| hermes
     end
     meta -->|"Verify callback or deliver signed event"| tunnel
     gw -->|"Reply via Graph API"| meta
     owner -->|"Loopback owner sign-in"| pay
     owner -->|"Loopback OAuth callback"| con
-    con -->|"OAuth PKCE and read-only balance"| belo["belo OAuth and MCP"]
+    con -->|"Loopback OAuth with PKCE"| belo["belo OAuth and MCP"]
+    hermes <-->|"Discover and call authorized read tools"| belo
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
-    hermes -->|"Interpret the request"| model["OpenAI · gpt-5.4-mini"]
+    hermes <-->|"Tool selection and reply composition"| model["OpenAI · GPT-6.1 Terra"]
 ```
 
 | Boundary | Behavior |
@@ -47,12 +49,12 @@ flowchart TB
 | Mac owner | The browser opens the owner UI on loopback. The local owner key opens an HttpOnly session. Owner actions require its CSRF token. |
 | Wallet | The payments service owns reservations, approvals, budget rules and synthetic settlement. The gateway can read the demo state and propose a payment. |
 | WhatsApp and voice | The gateway checks the phone binding before it downloads a voice note. A personal balance is delivered as text. Spoken payment requests require written details. |
-| Hermes | For ordinary requests from the paired phone, Hermes sends the message text or voice transcript to OpenAI. The gateway validates the returned action, currency, language and operation reference. It looks up the actual amounts and formats the reply locally. |
-| belo | OAuth begins in the Mac browser. The connector receives a loopback callback, keeps the token in memory and reads the authenticated balance tool. Its private connection to the gateway carries request IDs and currency amounts. |
+| Hermes | Hermes loads the SOUL and offers Terra the tools available for the paired user. Terra writes the reply. Hermes inserts verified balance values on the Mac. User messages, transcripts and relevant obligation details can reach OpenAI. |
+| belo | OAuth begins in the Mac browser. The connector receives a loopback callback. Hermes uses the grant in process memory to discover and call the read-only balance tool over HTTPS. The gateway and model never receive the bearer token. |
 
 ### Local storage
 
-**SQLite is the database for the single-Mac installation.** The payments service and the gateway each own a separate database in a named Docker volume. Transactions serialize writes to each file. Recreating a container with its volume retains the ledger or phone binding. Removing the volume deletes that state. The connector keeps live balance results in memory. [SQLite deployment guidance](https://www.sqlite.org/whentouse.html) · [Docker volume lifecycle](https://docs.docker.com/engine/storage/volumes/)
+**SQLite is the database for the single-Mac installation.** Payments, the gateway and BELOCITO each own a separate database in a named Docker volume. BELOCITO stores only explicitly saved obligations, opt-in query counts and replay metadata per phone pairing. Transactions serialize writes to each file. Recreating a container with its volume retains the ledger or phone binding. Removing the volume deletes that state. The connector keeps live balance results in memory. [SQLite deployment guidance](https://www.sqlite.org/whentouse.html) · [Docker volume lifecycle](https://docs.docker.com/engine/storage/volumes/)
 
 | Engine | Fit for this deployment |
 | --- | --- |
@@ -71,74 +73,53 @@ The legacy configuration and workflows are available at revision `e93c179` for o
 
 ### How Hermes and the Python gateway handle a message
 
-The gateway verifies Meta's signature and the sender's pairing. It handles pairing codes and explicit written payment proposals locally. For ordinary messages from the paired phone, Hermes returns a structured intent. The gateway chooses the reply and reads account data only when the validated action calls for it.
+The gateway verifies Meta's signature and phone pairing. It handles pairing codes, exact written demo payment proposals and approval-page instructions. BELOCITO handles ordinary text and transcribed voice. Terra chooses tools and composes the final reply.
 
 ```mermaid
 sequenceDiagram
     participant W as WhatsApp
-    participant G as Python gateway on the Mac
-    participant H as Private Hermes service
-    participant O as OpenAI
-    participant B as belo via local connector
-    W->>G: Signed message from paired phone
+    participant G as Python gateway
+    participant H as BELOCITO on Hermes
+    participant T as OpenAI Terra
+    participant B as belo MCP
+    participant M as Local memory
+    W->>G: Signed text or voice message
     opt Voice note
-        G->>O: Transcribe audio with gpt-transcribe
-        O-->>G: Transcript
+        G->>G: Obtain transcript via OpenAI gpt-transcribe
     end
-    G->>H: Send text or transcript
-    H->>O: Interpret with gpt-5.4-mini
-    O-->>H: Action, language and optional currency or reference
-    H-->>G: Structured intent
-    G->>G: Validate intent
-    alt Who are you? (help)
-        G-->>W: Introduce the 30X assistant in the sender's language
-    else How much BTC do I hold? (asset_balance)
-        G->>B: Request balances for the linked account
-        B-->>G: Available balances by currency
-        G-->>W: Return the reported BTC balance or its availability
+    G->>H: Text and private turn scope
+    opt Linked account with a current grant
+        H->>B: Initialize and discover authorized tools
+        B-->>H: Read-only capability catalog
     end
+    H->>T: SOUL, request and scoped tools
+    alt Identity or general help
+        T-->>H: Compose a conversational answer
+    else Real balance
+        T-->>H: Select balance tool and requested currency
+        H->>B: Call the authenticated balance tool
+        B-->>H: Authoritative amounts
+        H->>T: Result status and display marker
+        T-->>H: Compose the answer around the marker
+        H->>H: Insert exact reported amount
+    else Obligations and planning
+        T-->>H: Select relevant memory tool
+        H->>M: Read saved facts or apply explicitly requested change
+        M-->>H: Profile-scoped result
+        H->>T: Relevant facts for the plan
+        T-->>H: Explain next steps
+    end
+    H-->>G: Final answer
+    G-->>W: Deliver text
 ```
 
 ### Read your belo balance from WhatsApp
 
-Start the connector and authorize `account:read` in a browser on the Mac. The paired phone selects this connector by sending the command printed in its Terminal. Each `saldo` requests a fresh balance. [Mac setup and verification](docs/belo-local.md)
+Authorize `account:read` on the Mac and send the connector's pairing command from the linked phone. BELOCITO verifies the provider's tool catalog for that grant. Ask **“¿Cuánto ether me queda?”** by text or voice. The agent can distinguish a reported zero, an unreported currency and an unavailable grant. Each balance lookup uses fresh provider data. [Mac setup and verification](docs/belo-local.md)
 
-Ask **“¿Qué monedas tengo en la cuenta?”** for all balances or **“¿Cuánto ether me queda en belo?”** for a single asset. Hermes interprets either typed text or a voice transcript. The gateway uses the exact currency code returned by belo and distinguishes a reported zero from a missing currency or an unavailable account.
+### Remember obligations and plan
 
-```mermaid
-sequenceDiagram
-    actor Phone as Paired WhatsApp user
-    participant Meta as Meta WhatsApp API
-    participant Gateway as Mac gateway
-    participant Hermes as Hermes with OpenAI
-    participant Connector as Mac connector
-    participant Browser as Mac browser
-    participant Belo as belo OAuth and MCP
-    Connector-->>Browser: Open consent link
-    Browser->>Belo: Review and authorize account read access
-    Belo-->>Browser: Redirect to loopback
-    Browser->>Connector: Return single-use authorization code
-    Connector->>Belo: Exchange code using PKCE
-    Belo-->>Connector: Read-only token
-    Phone->>Meta: Send conecta belo with the printed digest
-    Meta->>Gateway: Signed message through the webhook tunnel
-    Gateway->>Gateway: Bind this connector to the paired phone
-    Phone->>Meta: Ask for all balances or one asset by text or voice
-    Meta->>Gateway: Signed balance request
-    Gateway->>Hermes: Interpret paired sender's text or transcript
-    Hermes-->>Gateway: Balance intent and optional asset code
-    alt Connector available and authorized
-        Connector->>Gateway: Poll over the private connection
-        Gateway-->>Connector: Balance request ID
-        Connector->>Belo: Read the authenticated balance tool
-        Belo-->>Connector: Available balances by currency
-        Connector->>Gateway: Return amounts for this request
-        Gateway->>Meta: Return the requested balances as text
-    else Offline, expired or unreadable balance
-        Gateway->>Meta: Report that the balance is unavailable
-    end
-    Meta-->>Phone: Deliver the reply
-```
+Try **“Recuerda mi arriendo de COP 800000 cada mes”**, then **“¿Qué me recomiendas para mis próximas obligaciones?”**. BELOCITO can read the facts you saved, explain which payments to prepare for and identify missing dates. To inspect or erase them, ask **“¿Qué obligaciones guardaste?”** or **“Borra mi memoria”**. Usage learning is optional. Ask **“Activa el aprendizaje de mis patrones de uso”** to enable aggregate counts, then **“¿Qué patrones de uso observas?”**. Observed queries and user-declared obligations are separate from bank transaction history. The direct balance permission does not supply a statement of past spending.
 
 ### Shared flow — identity and approval
 
@@ -242,6 +223,10 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-19 | Interpret free-form text and a Spanish voice note with Hermes and OpenAI, and select the requested currency from a synthetic account | 🟢 DONE |
 | IT-20 | Interpret requests from the paired phone by text and by voice, read from the live belo connector and deliver the replies through WhatsApp | 🟢 DONE |
 | IT-21 | Introduce the assistant in the sender's language when a text or voice message asks who it is, without a balance lookup | 🟢 DONE |
+| IT-22 | Load BELOCITO's SOUL and use Terra to answer a text or transcribed voice message with the paired user's local memory | 🟢 DONE |
+| IT-23 | Save a synthetic obligation, use it in a later planning conversation and erase it; isolate profiles and opt-in usage counts | 🟢 DONE |
+| IT-24 | Discover the live read-only MCP capability directly from Hermes after loopback consent | 🟢 DONE |
+| IT-25 | Read the linked account through the new Hermes MCP client and deliver Terra's answer to the paired WhatsApp phone | 🟢 DONE |
 
 ## Fixes
 
@@ -255,6 +240,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Deliver the live BTC balance to the paired phone after a spoken WhatsApp request. |
 | 🟢 DONE | Use Hermes and OpenAI to interpret paired text and voice requests and select a reported currency by its code. |
 | 🟢 DONE | Answer questions about the assistant's identity and capabilities with a 30X introduction. |
+| 🟢 DONE | Load the BELOCITO persona, discover authorized tools at runtime and let Terra compose ordinary WhatsApp replies. |
 | 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
 | 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
 
