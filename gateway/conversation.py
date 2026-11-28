@@ -5,7 +5,7 @@ import re
 import time
 from collections import OrderedDict, deque
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Condition, Thread
 
 from .intent import CONTROL, SECRET
@@ -137,6 +137,11 @@ class ConversationTurn:
             if self._available() and self._scope.obligation is draft:
                 self._scope.obligation = None
                 self._owner._condition.notify_all()
+
+    def keep_obligation(self, draft):
+        with self._owner._condition:
+            if self._available() and self._scope.obligation is draft:
+                self._scope.obligation = replace(draft, marker=self._marker)
 
 
 class RecentConversation:

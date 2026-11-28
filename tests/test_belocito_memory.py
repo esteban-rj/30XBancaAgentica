@@ -112,8 +112,17 @@ class FinancialMemoryTests(unittest.TestCase):
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
         unrelated = Mock(side_effect=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")))
         self.assertEqual(ask("different-pairing", "Sí", unrelated, pairing=key("other pairing")), "¿A qué te refieres?")
-        self.assertIn("Guardé", ask("confirm", "Sí."))
-        self.assertIn("ya está guardada", ask("confirm", "Sí.", retry=True))
+        confirmation = "Sí, está bien."
+
+        def accept(**request):
+            self.assertIsNone(request["tools"])
+            self.assertTrue(request["extra_body"]["response_format"]["json_schema"]["strict"])
+            self.assertEqual(json.loads(request["messages"][-1]["content"]),
+                             {"draft_label": "energía", "reply": confirmation})
+            return Stream(chunk('{"decision":"accept"}', "stop"))
+
+        self.assertIn("Guardé", ask("confirm", confirmation, accept))
+        self.assertIn("ya está guardada", ask("confirm", confirmation, retry=True))
         self.assertEqual(ask("confirm-again", "Sí", unrelated), "¿A qué te refieres?")
         model.assert_called_once()
         rows = self.session("list").call("list_obligations", {})["obligations"]
@@ -171,11 +180,21 @@ class FinancialMemoryTests(unittest.TestCase):
         def clarify(**_):
             return Stream(chunk("¿A qué te refieres?", "stop"))
 
+        def unrelated(**request):
+            if "response_format" in request["extra_body"]:
+                return Stream(chunk('{"decision":"unrelated"}', "stop"))
+            return clarify()
+
         ask("draft", statement, prepare)
-        self.assertIn("descarté", ask("decline", "No.", None))
+        result = ask("conditional", "Sí, pero cambia el importe a 80000",
+                     lambda **_: Stream(chunk('{"decision":"clarify"}', "stop")))
+        self.assertIn("COP 72000", result)
+        self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
+        self.assertIn("descarté", ask("decline", "Mejor no, descártala.",
+                                      lambda **_: Stream(chunk('{"decision":"decline"}', "stop"))))
         self.assertEqual(ask("late-yes", "Sí", clarify), "¿A qué te refieres?")
         ask("second-draft", statement, prepare)
-        ask("other-topic", "Cambiemos de tema", clarify)
+        ask("other-topic", "Cambiemos de tema", unrelated)
         self.assertEqual(ask("late-after-switch", "Sí", clarify), "¿A qué te refieres?")
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
 
