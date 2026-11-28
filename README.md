@@ -165,7 +165,7 @@ sequenceDiagram
     alt Connector online and authorized
         Mac->>AWS: Poll for a balance request
         AWS-->>Mac: Request ID
-        Mac->>Belo: Read account.balances
+        Mac->>Belo: Call belo_get_balances from the authenticated catalog
         Belo-->>Mac: Account balances
         Mac->>AWS: Return currency and amount for this request
         AWS-->>Phone: Send the belo balances by text
@@ -277,6 +277,7 @@ Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run pro
 | 🟢 DONE | Support Meta's HTTPS verification challenge through the private load balancer. |
 | 🟢 DONE | Bundle the Spanish transcription runtime and recognize punctuation in spoken balance queries. |
 | 🟠 PENDING | Verify a spoken balance reply on the paired phone and provider callbacks in the test environment. |
-| 🟠 PENDING | Confirm the live loopback consent and balance reply with the account holder. |
+| 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
+| 🟠 PENDING | Confirm the live WhatsApp balance reply with the account holder. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.

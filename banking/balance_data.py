@@ -67,6 +67,12 @@ def balances_from_mcp(reply):
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError("Unsupported balance row.")
+        if "currencyCode" in row and "available" in row:
+            symbol = row["currencyCode"]
+            if not isinstance(symbol, str) or not symbol.isascii():
+                raise ValueError("Unsupported currency code.")
+            result.append({"currency": symbol.upper(), "amount": provider_amount(row["available"])})
+            continue
         currency = row.get("currency")
         if isinstance(currency, dict):
             currency = currency.get("code")

@@ -74,8 +74,8 @@ class MacConnectorTests(unittest.TestCase):
             self.assertEqual(connector.gateway_call(KEY, "result", {**JOB, "balances": ROWS}), {"accepted": False})
 
     def test_provider_session_checks_tool_and_returns_only_exact_balance_fields(self):
-        tool = {"name": "account.balances", "annotations": {"readOnlyHint": True},
-                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+        tool = {"name": "belo_get_balances", "annotations": {"readOnlyHint": True, "destructiveHint": False},
+                "inputSchema": {"type": "object", "properties": {}}}
         rpc_result = belo.parse_json(b'{"content":[],"structuredContent":{"balances":[{"currency":"BTC",'
                                      b'"balance":0.000000000000000123,"accountId":"private"}]}}')
         steps = [({"protocolVersion": belo.VERSIONS[0], "capabilities": {"tools": {}}}, "session"),
@@ -84,7 +84,7 @@ class MacConnectorTests(unittest.TestCase):
             self.assertEqual(belo.read_balances(TOKEN), [{"currency": "BTC", "amount": "0.000000000000000123"}])
         calls = [call.args[1] for call in exchange.call_args_list]
         self.assertEqual([m["method"] for m in calls], ["initialize", "notifications/initialized", "tools/list", "tools/call"])
-        self.assertEqual(calls[-1]["params"], {"name": "account.balances", "arguments": {}})
+        self.assertEqual(calls[-1]["params"], {"name": "belo_get_balances", "arguments": {}})
         for call in exchange.call_args_list:
             self.assertEqual(call.args[0], TOKEN)
         with patch.object(belo, "exchange", side_effect=steps[:3]) as exchange:
@@ -124,6 +124,14 @@ class MacConnectorTests(unittest.TestCase):
         self.assertEqual(api.call_args.args, (KEY, "result", {**JOB, "unavailable": True}))
         self.assertNotIn("private account data", output.getvalue())
         self.assertIn("unsupported currency or amount format", output.getvalue())
+
+
+class PhoneInputTests(unittest.TestCase):
+    def test_interactive_entry_recovers_and_normalizes_international_numbers(self):
+        with patch("builtins.input", side_effect=["typo", "+57 (300) 000-0000"]), redirect_stderr(io.StringIO()):
+            self.assertEqual(connector.select_sender(None), "573000000000")
+        with self.assertRaises(belo.DiscoveryError):
+            connector.select_sender("abc573000000000")
 
 
 if __name__ == "__main__":
