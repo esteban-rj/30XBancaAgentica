@@ -56,6 +56,31 @@ services:
       timeout: 3s
       retries: 10
 
+  telegram:
+    <<: *app
+    image: banca-30x-telegram:dev
+    build:
+      context: .
+      target: local
+    profiles: [telegram]
+    restart: unless-stopped
+    command: [python, -m, gateway.telegram, serve]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      GATEWAY_DB: /data/gateway.sqlite3
+      OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      HERMES_AGENT_URL: http://hermes:8090
+    volumes: [gateway:/data]
+    networks: [intent, telegram_egress]
+    depends_on:
+      hermes: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -m, gateway.telegram, health]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 40s
+
   hermes:
     image: banca-30x-hermes:dev
     build:
@@ -128,6 +153,7 @@ networks:
   edge: {}
   intent: {internal: true}
   model_egress: {}
+  telegram_egress: {}
 
 volumes:
   wallet: {}

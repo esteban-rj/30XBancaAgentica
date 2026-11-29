@@ -204,16 +204,9 @@ class Channel:
             return "This number has been disconnected from BELOCITO."
         state.check()
         if kind == "audio":
-            if not self.transcriber or not str(data.get("mime_type", "")).lower().startswith("audio/ogg"):
-                return "Please send your request as text. Escribe tu solicitud. " + HELP
-            media_id = data.get("id")
-            if not isinstance(media_id, str) or not re.fullmatch(r"[0-9]{1,40}", media_id):
-                return HELP_ES + " / " + HELP
-            content = self.transcriber.transcribe(self.whatsapp.audio(media_id))
-            if content is None:
-                return "La transcripción no está disponible. Intenta más tarde o escribe tu solicitud."
-            if isinstance(content, str) and not content.strip():
-                return NO_SPEECH
+            content, error = self.transcribe(data, r"[0-9]{1,40}")
+            if error:
+                return error
         if not isinstance(content, str) or not content or len(content) > 4096:
             return HELP_ES + " / " + HELP
         state.check()
@@ -228,6 +221,23 @@ class Channel:
                 state.bind_connector(connect[1])
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
+        return self.conversation_reply(state, sender, message_id, kind, content, retry=retry)
+
+    def transcribe(self, data, media_pattern):
+        if not self.transcriber or not str(data.get("mime_type", "")).lower().startswith("audio/ogg"):
+            return None, "Please send your request as text. Escribe tu solicitud. " + HELP
+        media_id = data.get("id")
+        if not isinstance(media_id, str) or not re.fullmatch(media_pattern, media_id):
+            return None, HELP_ES + " / " + HELP
+        content = self.transcriber.transcribe(self.whatsapp.audio(media_id))
+        if content is None:
+            return None, "La transcripción no está disponible. Intenta más tarde o escribe tu solicitud."
+        if isinstance(content, str) and not content.strip():
+            return None, NO_SPEECH
+        return content, None
+
+    def conversation_reply(self, state, sender, message_id, kind, content, *, retry=False, session=None):
+        command = content.casefold()
         owns_belo = self.agent is not None and bool(state.binding.get("belo_connector"))
         safe_text, private_reference = prepare_message(content, allow_belo_reference=owns_belo)
         if safe_text is None:
@@ -237,7 +247,7 @@ class Channel:
             profile_key = bytes.fromhex(profile)
             turn = hmac.digest(profile_key, b"turn:" + message_id.encode(), "sha256").hex()
             generation = state.binding.get("generation", 0)
-            session = conversation_session(profile, generation)
+            session = session or conversation_session(profile, generation)
             binding = state.binding.get("belo_connector") or ""
             previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
             with self.linked_balances.open(turn, previous):

@@ -40,7 +40,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def income_preference(command, memory, binding, *, session=None, retry=False):
+def income_preference(command, memory, binding, *, session=None, retry=False, channel="whatsapp"):
     action, language, share = command
     english = language == "en"
     scope = connection_scope(memory, binding, session)
@@ -71,6 +71,13 @@ def income_preference(command, memory, binding, *, session=None, retry=False):
                       ON CONFLICT(profile) DO UPDATE SET share=excluded.share, language=excluded.language""",
                    (memory.profile, scope, now(), share, language))
         fraction = f"{share}%" if share is not None else ("a percentage" if english else "un porcentaje")
+        if channel == "telegram":
+            if english:
+                return (f"With your Mac and connector online, I’ll message you here when a belo deposit settles "
+                        f"and ask whether you want to set aside {fraction}. To stop, write “disable income alerts”.")
+            return (f"Con la Mac y el conector en línea, te avisaré por Telegram cuando se acredite un depósito "
+                    f"en belo y te preguntaré si quieres apartar {fraction}. Para desactivarlo, "
+                    "escribe «desactiva avisos de ingresos».")
         if english:
             return (f"With your Mac and connector online, I’ll check for new settled belo deposits during the 24 hours "
                     f"after you message me and ask whether you want to set aside {fraction}. "

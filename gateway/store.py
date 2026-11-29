@@ -10,6 +10,11 @@ from typing import Callable, Optional
 
 
 SENDER = re.compile(r"[0-9]{5,20}")
+TELEGRAM_COLUMNS = {
+    "telegram_bot": "TEXT", "telegram_user": "TEXT", "telegram_digest": "TEXT", "telegram_expires": "INTEGER",
+    "telegram_owner": "TEXT", "telegram_epoch": "TEXT", "telegram_link_message": "INTEGER", "telegram_income_turn": "TEXT",
+    "telegram_next_income_poll": "INTEGER", "telegram_activity": "INTEGER",
+}
 
 
 @dataclass
@@ -28,8 +33,13 @@ class GatewayState:
     def revoke(self):
         self.binding = {"generation": self.binding.get("generation", 0) + 1}
 
+    def clear_telegram(self):
+        for field in TELEGRAM_COLUMNS:
+            self.binding.pop(field, None)
+
     def bind_connector(self, digest):
         if digest != self.binding.get("belo_connector"):
+            self.clear_telegram()
             self.binding["belo_connector"] = digest
             self.binding.pop("legacy_connector", None)
             self.binding.pop("income_turn", None)
@@ -86,6 +96,9 @@ class Ledger(BindingStore):
                     db.execute("ALTER TABLE binding ADD COLUMN legacy_connector TEXT")
                     db.execute("UPDATE binding SET legacy_connector=belo_connector WHERE sender IS NOT NULL")
                 if table == "binding":
+                    for field, kind in TELEGRAM_COLUMNS.items():
+                        if field not in columns:
+                            db.execute(f"ALTER TABLE binding ADD COLUMN {field} {kind}")
                     for field in ("activity", "user_message_at", "next_income_poll"):
                         if field not in columns:
                             db.execute(f"ALTER TABLE binding ADD COLUMN {field} INTEGER")
@@ -111,7 +124,8 @@ class Ledger(BindingStore):
             yield state
             if state.binding != binding:
                 fields = ("sender", "invite", "digest", "expires", "generation", "belo_connector", "agent_profile",
-                          "legacy_connector", "activity", "user_message_at", "next_income_poll", "income_turn")
+                          "legacy_connector", "activity", "user_message_at", "next_income_poll", "income_turn",
+                          *TELEGRAM_COLUMNS)
                 assignments = ",".join(f"{field}=?" for field in fields)
                 db.execute(f"UPDATE binding SET {assignments}", [state.binding.get(field) for field in fields])
                 if state.binding["generation"] != binding["generation"]:

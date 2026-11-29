@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .channel import Channel, Webhook
 from .store import Ledger
-from .clients import BelocitoClient, Hermes, HermesIntentClient, WhatsApp
+from .clients import BelocitoClient, Hermes, HermesIntentClient, WhatsApp, audit_event
 from .connector import POLL, RESULT, connector_bearer
 from .linked_balances import LINKED_BALANCES_PATH
 from .notifications import income_worker
@@ -102,10 +102,6 @@ def handler_for(webhook):
             self.respond(code, message)
 
     return Handler
-
-
-def audit_event(event, **counts):
-    print(json.dumps({"event": event, **counts}), flush=True)
 
 
 def configure_webhook(ledger, stack):
