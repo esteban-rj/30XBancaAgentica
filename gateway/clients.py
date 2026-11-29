@@ -13,6 +13,10 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
+def audit_event(event, **fields):
+    print(json.dumps({"event": event, **fields}), flush=True)
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -62,11 +66,12 @@ class HermesIntentClient:
 class BelocitoClient:
     _omitted = object()
 
-    def __init__(self, url, audit=None):
+    def __init__(self, url, audit=None, *, channel="whatsapp"):
         if url != "http://hermes:8090":
             raise ValueError("Use the private Compose Hermes endpoint.")
         self.host = urlsplit(url).netloc
         self.audit = audit
+        self.channel = channel
 
     def income_notification(self, profile, binding, session, turn, *, delivered=False):
         payload = {"profile": profile, "binding": binding, "session": session, "turn": turn,
@@ -89,6 +94,8 @@ class BelocitoClient:
     def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted, private_reference=None):
         result = None
         payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        if self.channel == "telegram":
+            payload["channel"] = self.channel
         if session is not None:
             payload["session"] = session
         if private_reference is not None:

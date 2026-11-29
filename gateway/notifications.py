@@ -22,41 +22,57 @@ def recipient(binding, now):
             binding["generation"], binding["activity"])
 
 
-def poll_income(channel):
+def poll_income(channel, *, telegram=False):
     ledger = channel.ledger
+    turn_key = "telegram_income_turn" if telegram else "income_turn"
+    poll_key = "telegram_next_income_poll" if telegram else "next_income_poll"
+
+    def current_target(state):
+        binding = state.binding
+        if telegram:
+            target = channel.notification_target(state)
+            if target:
+                chat, session = target
+                return chat, binding["agent_profile"], binding["belo_connector"], session, binding.get("telegram_activity")
+        else:
+            target = recipient(binding, ledger.clock())
+            if target:
+                sender, profile, connector, generation, activity = target
+                return sender, profile, connector, conversation_session(profile, generation), activity
+        return None
+
     with ledger.transaction() as state:
         now = ledger.clock()
-        target = recipient(state.binding, now)
-        if target is None or now < (state.binding.get("next_income_poll") or 0):
+        target = current_target(state)
+        if target is None or now < (state.binding.get(poll_key) or 0):
             return
-        state.binding["next_income_poll"] = int(now) + POLL_INTERVAL
-        turn = state.binding.get("income_turn") or secrets.token_hex(32)
-        state.binding["income_turn"] = turn
-    sender, profile, binding, generation, _ = target
-    session = conversation_session(profile, generation)
+        state.binding[poll_key] = int(now) + POLL_INTERVAL
+        turn = state.binding.get(turn_key) or secrets.token_hex(32)
+        state.binding[turn_key] = turn
+    sender, profile, binding, session, _ = target
     notice = channel.agent.income_notification(profile, binding, session, turn)
     with ledger.transaction() as state:
-        if state.binding.get("income_turn") != turn or target != recipient(state.binding, ledger.clock()):
+        if state.binding.get(turn_key) != turn or target != current_target(state):
             return
-        state.binding["income_turn"] = None
+        state.binding[turn_key] = None
     if notice:
         with ledger.transaction() as state:
-            if target == recipient(state.binding, ledger.clock()):
+            latest = current_target(state)
+            if target == latest:
                 if channel.whatsapp.send(sender, notice) is True:
                     channel.agent.income_notification(profile, binding, session, turn, delivered=True)
-            elif (state.binding.get("generation") == generation and state.binding.get("sender") == sender
-                  and not state.binding.get("income_turn")):
-                state.binding["income_turn"] = turn
+            elif latest and latest[:-1] == target[:-1] and not state.binding.get(turn_key):
+                state.binding[turn_key] = turn
 
 
 @contextmanager
-def income_worker(channel):
+def income_worker(channel, *, telegram=False):
     stop = Event()
 
     def run():
         while not stop.wait(POLL_INTERVAL):
             try:
-                poll_income(channel)
+                poll_income(channel, telegram=telegram)
             except (OSError, HTTPException, ValueError, sqlite3.Error):
                 continue
 

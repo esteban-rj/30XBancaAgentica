@@ -123,10 +123,10 @@ def collection_help(language):
     if language == "en":
         return ("To receive money with a belopay link, open belo → belopay → Collect and create a payment link. "
                 "Choose the amount, currency and payment methods. Check the details and copy the link from belo. "
-                "It is reusable for 24 hours. Your current connection cannot issue it from WhatsApp.")
+                "It is reusable for 24 hours. Your current connection cannot issue it in this chat.")
     return ("Para recibir dinero, abre belo → belopay → Cobrar y crea un link de pago. "
             "Elige el monto, la moneda y los medios de pago. Revisa los datos y copia el enlace que te da belo. "
-            "Puedes compartirlo durante 24 horas. Tu conexión actual todavía no permite emitirlo desde WhatsApp.")
+            "Puedes compartirlo durante 24 horas. Tu conexión actual todavía no permite emitirlo desde este chat.")
 
 
 class AgentUnavailable(Exception):
@@ -220,7 +220,7 @@ class TurnTools:
             if group == "belo" and not self.bound:
                 continue
             if group == "connector":
-                if not self.bound or not self.binding_failed:
+                if owner is None or not self.bound or not self.binding_failed:
                     continue
                 try:
                     if not owner.legacy_available():
@@ -581,9 +581,12 @@ def show_market(terms, conversation):
     return reply
 
 
-def agent_turn(text, tools, call, key, deadline, conversation):
+def agent_turn(text, tools, call, key, deadline, conversation, channel):
     soul = Path(__file__).with_name("SOUL.md").read_text(encoding="utf-8")
     context = "Local date in Bogotá: " + datetime.now(BOGOTA).date().isoformat()
+    if channel == "telegram" and tools.bound and not any(group == "belo" for group, _, _ in tools.routes.values()):
+        context += ("\nFor a live balance request, explain that Telegram requires the Mac's direct belo connector "
+                    "to expose balance access. The older balance relay is available only through WhatsApp.")
     system = {"role": "system", "content": "\n\n".join((soul, RULES, context))}
     current = [{"role": "user", "content": text}]
     for round_number in range(MAX_ROUNDS):
@@ -625,7 +628,7 @@ def agent_turn(text, tools, call, key, deadline, conversation):
 
 
 def respond(text, binding, profile, turn, *, session=None, retry=False, private_reference=None, call=None, belo=None,
-            memory=None, linked=None, history=None):
+            memory=None, linked=None, history=None, channel="whatsapp"):
     deadline = time.monotonic() + TURN_SECONDS
     if session is not None and history is None:
         from .conversation import recent as history
@@ -661,7 +664,8 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
             if manages_income:
                 command = income_command(text)
                 if command:
-                    return income_preference(command, memory, binding, session=session, retry=conversation.duplicate)
+                    return income_preference(command, memory, binding, session=session, retry=conversation.duplicate,
+                                             channel=channel)
                 if conversation.duplicate:
                     saved = next_income_prompt(memory, binding, session=session, retry=True)
                     if saved:
@@ -706,13 +710,15 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
             if belo is None:
                 from banking.hermes_mcp import BeloSession
                 belo = BeloSession(binding, turn=turn, private_reference=private_reference)
-            if linked is None:
+            if channel == "telegram":
+                linked = None
+            elif linked is None:
                 from .linked_balances import LinkedBalances
                 linked = LinkedBalances(turn)
             tools = TurnTools(text, binding, belo, memory, linked,
                               allow_draft=conversation is not None and not conversation.duplicate,
                               has_private_reference=private_reference is not None and REFERENCE_ALIAS in text)
-            reply = agent_turn(text, tools, call, key, deadline, conversation)
+            reply = agent_turn(text, tools, call, key, deadline, conversation, channel)
             if (manages_income and binding and not conversation.duplicate and not tools.draft and not tools.market
                     and not tools.requested_market and not tools.account_proposal and not tools.guide and not tools.denied_change
                     and "?" not in reply and len(reply) < 3800 and deadline - time.monotonic() > 11):

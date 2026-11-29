@@ -83,6 +83,33 @@ class BelocitoTests(unittest.TestCase):
         self.assertNotIn(PRIOR_CONNECTOR, TurnTools("hello", "", self.belo, self.memory, self.linked).routes)
         self.linked.legacy_available.assert_not_called()
 
+    def test_telegram_uses_direct_balances_and_explains_an_unavailable_legacy_relay(self):
+        self.linked.legacy_available.return_value = True
+
+        def model(**request):
+            specs = {item["function"]["name"] for item in request["tools"]}
+            self.assertNotIn(PRIOR_CONNECTOR, specs)
+            system = request["messages"][0]["content"]
+            if "account_balances" not in specs:
+                self.assertIn("older balance relay", system)
+                return Stream(chunk("El saldo requiere el conector directo de belo en la Mac.", "stop"))
+            self.assertNotIn("older balance relay", system)
+            last = request["messages"][-1]
+            if last["role"] == "user":
+                return tool_stream("account_balances", {"scope": "assets", "assets": ["BTC"]})
+            return Stream(chunk(json.loads(last["content"])["display"], "stop"))
+
+        def ask():
+            return respond("¿Cuál es mi saldo en BTC?", BINDING, PROFILE, TURN, channel="telegram",
+                           call=model, belo=self.belo, memory=self.memory, linked=self.linked)
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ask(), "BTC 0.054321999")
+        self.belo.tools.return_value = []
+        self.assertIn("conector directo", ask())
+        self.linked.legacy_available.assert_not_called()
+        self.linked.call.assert_not_called()
+
     def test_missing_offline_and_unsupported_reads_cannot_create_numbers(self):
         tools = TurnTools("show my LTC", BINDING, self.belo, self.memory, self.linked)
         with redirect_stdout(io.StringIO()):
