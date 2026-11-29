@@ -134,7 +134,7 @@ The simulator covers the 17 published permission families with representative ba
 
 ## Use case flows
 
-The [product walkthrough](../README.md#what-you-can-ask-beli) presents synthetic chat replays and the planned next steps. The cases below describe the available tools and where owner approval applies.
+The product walkthroughs in [English](../README.md#what-you-can-ask-beli) and [Spanish](../README.es.md#qué-puedes-pedirle-a-beli) present the same synthetic chat scenarios, localized media and planned next steps. The cases below describe the available tools and where owner approval applies.
 
 ### How Hermes and the Python gateway handle a message
 
