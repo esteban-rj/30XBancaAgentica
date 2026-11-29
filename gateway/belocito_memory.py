@@ -188,9 +188,9 @@ MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2]
                 "language": {"enum": ["es", "en"], "description": "Use the person's requested reply language, "
                              "or the language of the current message or voice transcript."}}
 ANALYTICS_CATALOG = (
-    descriptor("next_month_forecast", "Estimate the total spending for next calendar month from three complete months "
-               "of settled expenses. Use for expected personal spending next month. Include a currency only if the person "
-               "requests that original currency. Omit currency to aggregate all expenses in USD.",
+    descriptor("next_month_forecast", "Estimate spending for next calendar month using damped Holt and three to six "
+               "complete months of settled expenses. Include a currency only if the person requests that original currency. "
+               "Omit currency to aggregate all expenses in USD.",
                {"language": MONTH_FIELDS["language"],
                 "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}, ("language",)),
     descriptor("monthly_spending", "Summarize settled monthly expenses or compare with the previous calendar month. "

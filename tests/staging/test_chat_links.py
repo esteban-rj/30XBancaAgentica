@@ -3,7 +3,6 @@ import unittest
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from statistics import median
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,6 +13,7 @@ from gateway import analytics
 from gateway.belocito import respond
 from gateway.conversation import RecentConversation
 from gateway.intent import REFERENCE_ALIAS, prepare_message
+from gateway.spending_forecast import holt_forecast
 from gateway.store import Ledger
 from gateway.telegram_channel import PAIRED, TelegramChannel
 
@@ -174,21 +174,24 @@ class StagingChatLinksTests(unittest.TestCase):
             lookup.assert_not_called()
             self.assertTrue(analytics.sync_history(path, profile, binding, page_budget=40))
             today = datetime.now(analytics.BOGOTA).date()
-            months = [analytics.month_start(today, offset).strftime("%Y-%m") for offset in (-3, -2, -1)]
+            months = [analytics.month_start(today, offset).strftime("%Y-%m") for offset in range(-6, 0)]
             totals = []
             for month in months:
                 rows = analytics.dashboard_snapshot(path, profile, binding, month=month)["monthly"]
                 totals.append({row["currency"]: Decimal(row["current"]) for row in rows})
-            converted = median(month["COP"] / cop_per_usd + month["USDT"] * usd_per_usdt for month in totals)
-            expected_usd = format(converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",f")
-            expected_cop = format(median(month["COP"] for month in totals).normalize(), ",f")
+            converted = [month["COP"] / cop_per_usd + month["USDT"] * usd_per_usdt for month in totals]
+            usd_projection = holt_forecast(converted, steps=2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            cop_projection = holt_forecast([month["COP"] for month in totals], steps=2).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP)
+            expected_usd = format(usd_projection, ",f")
+            expected_cop = format(cop_projection, ",f")
             spanish = str.maketrans(".,", ",.")
 
             answer = self.send(question)
             self.assertIn(f"estimo un gasto de {expected_usd.translate(spanish)} USD", answer)
             self.assertNotIn("COP", answer)
             self.assertNotIn("USDT", answer)
-            self.assertIn("tres últimos meses completos", answer)
+            self.assertIn("últimos 6 meses completos", answer)
 
             self.use_tool = ("next_month_forecast", {**args, "currency": "COP"})
             answer = self.send("¿Cuánto gastaremos en pesos colombianos el próximo mes?")
@@ -197,11 +200,18 @@ class StagingChatLinksTests(unittest.TestCase):
             lookup.assert_called_once()
 
         self.use_tool = ("next_month_forecast", args)
+        with patch("gateway.spending_usd.historical_rates", side_effect=lambda days: {
+                code: {day: rate for day, rate in observations.items() if day[:7] >= months[-4]}
+                for code, observations in rates(days).items()}):
+            answer = self.send(question)
+        self.assertIn("USD", answer)
+        self.assertIn("últimos 4 meses completos", answer)
+
         with patch("gateway.spending_usd.historical_rates", side_effect=lambda days: {code: {} for code in days}):
             answer = self.send(question)
         self.assertIn("Me faltan tasas verificadas de COP, USDT", answer)
         self.assertNotIn("estimo un gasto de", answer)
-        self.assertEqual(len(self.model_turns), 4)
+        self.assertEqual(len(self.model_turns), 5)
 
     def test_market_comparison_defaults_to_text_and_speaks_a_rounded_summary_when_requested(self):
         self.chat.transcriber = Mock()

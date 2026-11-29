@@ -199,11 +199,12 @@ def forecast_display(report, language, unit, *, voice=False):
                 "Necesito tres meses completos de historial de gastos para hacer una estimación.")
     if report.get("fx_missing"):
         return unavailable_usd_rates(report["fx_missing"], english)
+    history = report["history_months"]
     estimates = [row for row in report["estimates"] if unit is None or row["currency"] == unit]
     if not estimates:
         currency = f" in {unit}" if unit and english else f" en {unit}" if unit else ""
-        return (f"I found no expenses{currency} in the three months used for this estimate." if english else
-                f"No encontré gastos{currency} en los tres meses usados para la estimación.")
+        return (f"I found no expenses{currency} in the last {history} complete months." if english else
+                f"No encontré gastos{currency} en los últimos {history} meses completos.")
     period = report_date(report["period"], english)
 
     def spoken_estimate(row):
@@ -217,8 +218,8 @@ def forecast_display(report, language, unit, *, voice=False):
                for row in estimates]
     separator = " and " if english else " y "
     total = separator.join([", ".join(amounts[:-1]), amounts[-1]]) if len(amounts) > 1 else amounts[0]
-    return (f"I estimate {total} in spending for {period}, based on the last three complete months." if english else
-            f"Para {period} estimo un gasto de {total}, con base en los tres últimos meses completos.")
+    return (f"I estimate {total} in spending for {period}, based on the last {history} complete months." if english else
+            f"Para {period} estimo un gasto de {total}, con base en los últimos {history} meses completos.")
 
 
 def monthly_spending_response(memory, args, *, compare, details, voice):

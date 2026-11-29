@@ -14,6 +14,7 @@ FRANKFURTER = "https://api.frankfurter.dev/v2/rates"
 KRAKEN = "https://api.kraken.com/0/public/OHLC"
 KRAKEN_PAIRS = {"BTC": "XBTUSD", "ETH": "ETHUSD", "SOL": "SOLUSD", "USDC": "USDCUSD", "USDT": "USDTUSD"}
 FIAT_MAX_AGE = 7
+FIAT_WINDOW_DAYS = 75
 CRYPTO_MAX_AGE = 1
 EPOCH = date(1970, 1, 1)
 DAY_SECONDS = 86400
@@ -88,19 +89,29 @@ def start_with_allowance(day, allowance):
     return date.fromordinal(max(date.min.toordinal(), date.fromisoformat(day).toordinal() - allowance))
 
 
+def fiat_windows(days):
+    days = tuple(days)
+    first = start_with_allowance(min(days), FIAT_MAX_AGE).toordinal()
+    last = date.fromisoformat(max(days)).toordinal()
+    return [(date.fromordinal(begin), date.fromordinal(min(begin + FIAT_WINDOW_DAYS - 1, last)))
+            for begin in range(first, last + 1, FIAT_WINDOW_DAYS)]
+
+
 def historical_rates(days):
     if not days:
         return {}
     fiat = days.keys() - KRAKEN_PAIRS.keys()
     crypto = days.keys() & KRAKEN_PAIRS.keys()
-    with ThreadPoolExecutor(max_workers=len(crypto) + bool(fiat)) as pool:
+    windows = fiat_windows(day for code in fiat for day in days[code]) if fiat else []
+    history = {code: {} for code in days}
+    with ThreadPoolExecutor(max_workers=min(8, len(crypto) + len(windows))) as pool:
         requests = [pool.submit(crypto_rates, code, start_with_allowance(min(days[code]), CRYPTO_MAX_AGE),
                                 date.fromisoformat(max(days[code]))) for code in crypto]
-        if fiat:
-            requested = {day for code in fiat for day in days[code]}
-            requests.append(pool.submit(fiat_rates, fiat, start_with_allowance(min(requested), FIAT_MAX_AGE),
-                                        date.fromisoformat(max(requested))))
-        return {code: series for request in requests for code, series in request.result().items()}
+        requests.extend(pool.submit(fiat_rates, fiat, start, end) for start, end in windows)
+        for request in requests:
+            for code, rates in request.result().items():
+                history[code].update(rates)
+    return history
 
 
 def observed_rates(days, history):

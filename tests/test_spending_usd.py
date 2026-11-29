@@ -1,6 +1,6 @@
 import json
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
@@ -119,6 +119,31 @@ class SpendingUsdTests(unittest.TestCase):
                 result = usd_spending(current, ())
                 self.assertEqual(result["monthly"][0]["current"], "10.00")
                 self.assertEqual(result["fx_missing"], ["COP"])
+
+    def test_long_fiat_history_loads_consecutive_bounded_windows(self):
+        quotes = {"2025-01-08": 4000, "2025-03-19": 2000, "2025-06-26": 5000}
+
+        def fetch(url, *, timeout):
+            query = parse_qs(urlsplit(url).query)
+            start, end = query["from"][0], query["to"][0]
+            return response([quote(day, "COP", rate) for day, rate in quotes.items() if start <= day <= end])
+
+        payments = [expense(day, "20000", "COP") for day in quotes]
+        with patch("gateway.spending_usd.urlopen", side_effect=fetch) as opener:
+            report = usd_spending(payments, ())
+        self.assertEqual(report["monthly"][0]["current"], "19.00")
+        self.assertFalse(report["fx_missing"])
+        windows = []
+        for call in opener.call_args_list:
+            query = parse_qs(urlsplit(call.args[0]).query)
+            windows.append((date.fromisoformat(query["from"][0]), date.fromisoformat(query["to"][0])))
+        windows.sort()
+        self.assertEqual(len(windows), 3)
+        self.assertEqual(windows[0][0], date(2025, 1, 1))
+        self.assertEqual(windows[-1][1], date(2025, 6, 26))
+        for (start, end), (next_start, _) in zip(windows, windows[1:]):
+            self.assertLessEqual(end - start, timedelta(days=74))
+            self.assertEqual(next_start, end + timedelta(days=1))
 
     def test_native_dollars_need_no_lookup_and_round_after_summing(self):
         current = [expense("2025-04-05", "0.004", "USD", "food"), expense("2025-04-05", "0.001", "USD", "food")]
