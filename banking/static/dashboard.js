@@ -4,10 +4,15 @@ const workspace = byId("workspace");
 const form = byId("owner-login");
 const refresh = byId("refresh");
 const currency = byId("currency");
-const anomalyToggle = byId("anomaly-toggle");
 const reportMonth = byId("report-month");
 const filterButtons = [...document.querySelectorAll("[data-direction]")];
 const navigation = [...document.querySelectorAll(".navigation a")];
+const panels = [...document.querySelectorAll("[data-view]")];
+const titles = new Map([
+  ["overview", "Account overview"], ["transactions", "Transactions"], ["obligations", "Obligations"],
+  ["anomalies", "Spending anomalies"], ["skills", "Saved skills"],
+]);
+const reportViews = new Set(["overview", "transactions", "anomalies"]);
 const shortDate = new Intl.DateTimeFormat("en", {month: "short", day: "numeric", timeZone: "UTC"});
 const monthName = new Intl.DateTimeFormat("en", {month: "long", year: "numeric", timeZone: "UTC"});
 const categoryNames = {
@@ -21,7 +26,6 @@ let account;
 let csrf = "";
 let direction = "all";
 let page = 1;
-let showAnomalies = false;
 
 function text(id, value) {
   byId(id).textContent = value;
@@ -73,11 +77,12 @@ function clearAccount() {
   account = undefined;
   for (const id of ["daily-bars", "daily-axis", "category-list", "transaction-rows", "obligation-list",
     "anomaly-list", "skill-list", "currency", "monthly-current", "monthly-comparison", "monthly-currency",
-    "connection-status", "transaction-count", "transaction-page"]) {
+    "connection-status", "transaction-count", "transaction-page", "anomaly-preview",
+    "overview-transactions", "overview-obligations", "overview-skills"]) {
     byId(id).replaceChildren();
   }
   byId("daily-chart").removeAttribute("aria-label");
-  for (const id of ["daily-chart", "daily-axis", "currency-control", "transaction-pages", "transaction-table", "anomaly-toggle"]) {
+  for (const id of ["daily-chart", "daily-axis", "month-control", "currency-control", "transaction-pages", "transaction-table"]) {
     byId(id).hidden = true;
   }
 }
@@ -92,7 +97,6 @@ function showLogin(message) {
   byId("month-control").hidden = true;
   direction = "all";
   page = 1;
-  showAnomalies = false;
   for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.direction === direction));
   text("welcome-message", message);
 }
@@ -118,7 +122,6 @@ function setCurrencyOptions() {
     return option;
   }));
   if (units.includes(selected)) currency.value = selected;
-  byId("currency-control").hidden = units.length === 0;
 }
 
 function setMonthOptions() {
@@ -128,7 +131,6 @@ function setMonthOptions() {
     return option;
   }));
   reportMonth.value = account.report_date.slice(0, 7);
-  byId("month-control").hidden = false;
 }
 
 function renderChart(rows, unit) {
@@ -277,16 +279,19 @@ function renderAnomalies() {
   const deviation = row => Number(row.amount) - Number(row.mean);
   const anomalies = account.anomalies.filter(row => row.currency === currency.value)
     .sort((a, b) => deviation(b) - deviation(a));
-  const visible = showAnomalies ? anomalies : anomalies.slice(0, 2);
-  byId("anomaly-list").replaceChildren(...visible.map(row => itemRow(category(row.category),
-    `${dateLabel(row.date)} · Prior average ${amount(row.mean, row.currency)}`, amount(row.amount, row.currency))));
-  anomalyToggle.hidden = anomalies.length <= 2;
-  anomalyToggle.textContent = showAnomalies ? "Show fewer" : `Show all ${anomalies.length}`;
-  anomalyToggle.setAttribute("aria-expanded", String(showAnomalies));
-  emptyState("anomaly-empty", anomalies.length === 0, historyStatus() || "No spending anomalies were flagged this month.");
+  const anomalyRow = row => itemRow(category(row.category),
+    `${dateLabel(row.date)} · Prior average ${amount(row.mean, row.currency)}`, amount(row.amount, row.currency));
+  byId("anomaly-list").replaceChildren(...anomalies.map(anomalyRow));
+  byId("anomaly-preview").replaceChildren(...anomalies.slice(0, 2).map(anomalyRow));
+  const reason = historyStatus() || "No spending anomalies were flagged this month.";
+  emptyState("anomaly-empty", anomalies.length === 0, reason);
+  emptyState("anomaly-preview-empty", anomalies.length === 0, reason);
 }
 
 function renderData() {
+  text("overview-transactions", account.transactions.filter(row => row.currency === currency.value).length);
+  text("overview-obligations", account.obligations.length);
+  text("overview-skills", account.skills.length);
   renderSpending();
   renderTransactions();
   renderMemory();
@@ -299,6 +304,7 @@ function renderAccount() {
   text("connection-status", status);
   setMonthOptions();
   setCurrencyOptions();
+  showView();
   renderData();
 }
 
@@ -326,6 +332,7 @@ async function openSession(options) {
   form.hidden = true;
   welcome.hidden = true;
   workspace.hidden = false;
+  showView(Boolean(options));
   await loadAccount();
 }
 
@@ -356,9 +363,8 @@ byId("logout").addEventListener("click", async () => {
 });
 
 refresh.addEventListener("click", loadAccount);
-reportMonth.addEventListener("change", () => { page = 1; showAnomalies = false; loadAccount(); });
-currency.addEventListener("change", () => { page = 1; showAnomalies = false; if (account) renderData(); });
-anomalyToggle.addEventListener("click", () => { showAnomalies = !showAnomalies; if (account) renderAnomalies(); });
+reportMonth.addEventListener("change", () => { page = 1; loadAccount(); });
+currency.addEventListener("change", () => { page = 1; if (account) renderData(); });
 byId("transaction-prev").addEventListener("click", () => { page -= 1; if (account) renderTransactions(); });
 byId("transaction-next").addEventListener("click", () => { page += 1; if (account) renderTransactions(); });
 for (const button of filterButtons) {
@@ -370,14 +376,32 @@ for (const button of filterButtons) {
   });
 }
 
-function markSection() {
+function showView(focus = false) {
+  const route = location.hash.slice(1);
+  const activeView = titles.has(route) ? route : "overview";
+  if (route && route !== activeView) history.replaceState(history.state, "", "#overview");
+  for (const panel of panels) panel.hidden = panel.dataset.view !== activeView;
   for (const link of navigation) {
-    if (link.hash === (location.hash || "#overview")) link.setAttribute("aria-current", "location");
+    if (link.hash === `#${activeView}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
+  }
+  const title = titles.get(activeView);
+  text("view-title", title);
+  document.title = `BELOCITO · ${title}`;
+  const filtersAvailable = Boolean(account) && reportViews.has(activeView);
+  byId("month-control").hidden = !filtersAvailable || !reportMonth.options.length;
+  byId("currency-control").hidden = !filtersAvailable || !currency.options.length;
+  if (focus && !workspace.hidden) {
+    byId("view-title").focus({preventScroll: true});
+    window.scrollTo(0, 0);
   }
 }
 
-window.addEventListener("hashchange", markSection);
+document.querySelector(".skip-link").addEventListener("click", event => {
+  event.preventDefault();
+  byId("view-title").focus();
+});
+window.addEventListener("hashchange", () => showView(true));
 window.addEventListener("pageshow", event => { if (event.persisted) openSession().catch(() => {}); });
-markSection();
+showView();
 openSession().catch(error => { if (form.hidden) text("welcome-message", error.message); });

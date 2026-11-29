@@ -102,7 +102,7 @@ flowchart LR
     subgraph staging["Staging"]
         Sc["Telegram · BelocitoSTG"] <--> Sg["Paired gateway"] <--> Sh["Hermes · BelocitoSTG"]
         Sh <-->|Tools and previews| Sim["Simulated belo provider"]
-        So["Owner on :18080"] -->|Reviewed decision| Sim
+        So["Owner dashboard on 127.0.0.1:18080"] -->|Reviewed decision over the approval socket| Sim
         Sim <--> Ledger[("Luna and Sol ledger")]
         Fixtures["Isolated MCP clients"] <-->|Internal HTTP JSON-RPC| Sim
         Sw["History worker"] -->|Scoped reads| Sim
@@ -303,7 +303,9 @@ Ask **“Avísame si gasto un 15% más que el mes pasado”**, **“Avísame de 
 
 ### UC-08 · Review the private dashboard
 
-Open the environment's loopback owner page and sign in with that environment's key. Choose a month and currency to see spending, income, transactions, obligations, unusual expenses and saved rules. The overview displays the last sync and up to 50 recent movements. The browser reads the current paired owner's local reports. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
+Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`. Docker publishes the owner service on loopback through its own bridge. The dashboard reads the paired owner's local reports. Overview shows the account summary. Transactions shows recent movements and direction filters. Anomalies shows expenses that differ from past spending. Month and currency apply to those activity views. Obligations and Saved skills show the owner's saved items across months. Each section has a direct link that can be bookmarked. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
+
+The dashboard keeps the BELOCITO identity and uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. Charts and transaction tables use tabular numbers.
 
 ## Integration tests
 

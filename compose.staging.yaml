@@ -63,7 +63,7 @@ services:
       BANK_OWNER_SECRET: ${STAGING_OWNER_SECRET:?Initialize staging}
     volumes: [decisions:/data, gateway:/gateway-data:ro, approvals:/run/belo-approvals:ro, analytics:/analytics:ro, memory:/memory:ro]
     ports: ["127.0.0.1:18080:8080"]
-    networks: [private]
+    networks: [owner_ui]
     depends_on:
       bootstrap: {condition: service_completed_successfully}
       provider: {condition: service_healthy}
@@ -123,10 +123,13 @@ services:
       PYTHONPATH: /app
     command: [python, /checks/compose_scenario.py]
     volumes: [./tests/staging:/checks:ro, gateway:/gateway-data:ro]
-    networks: [private]
+    networks: [private, owner_ui]
 
 networks:
   private: {internal: true}
+  owner_ui:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   model_egress: {}
   telegram_egress: {}
 

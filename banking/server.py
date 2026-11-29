@@ -17,6 +17,8 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
     "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+    "/inter-latin.woff2": ("inter-latin.woff2", "font/woff2"),
+    "/Inter-OFL.txt": ("Inter-OFL.txt", "text/plain; charset=utf-8"),
     "/belo-approval.js": ("belo-approval.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }

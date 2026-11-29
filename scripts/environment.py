@@ -1,10 +1,13 @@
 import argparse
+import http.client
 import os
 import re
 import secrets
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import closing
 from pathlib import Path
 
 from local_setup import ROOT, configure
@@ -52,6 +55,25 @@ def compose(environment):
                       "-f", str(ROOT / ("compose.staging.yaml" if staging else "compose.yaml"))]
 
 
+def verify_owner_page(address):
+    host, separator, port = address.strip().rpartition(":")
+    if host != "127.0.0.1" or not separator or not port.isdecimal():
+        raise RuntimeError("The staging dashboard must publish a loopback port.")
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            with closing(http.client.HTTPConnection(host, int(port), timeout=3)) as connection:
+                connection.request("GET", "/", headers={"Host": "127.0.0.1:18080"})
+                with connection.getresponse() as response:
+                    if response.status != 200 or b'src="/dashboard.js"' not in response.read(32768):
+                        raise RuntimeError("The published owner port did not serve the dashboard.")
+            return
+        except (OSError, http.client.HTTPException):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
 def staging_checks():
     project = "banca-staging-test-" + secrets.token_hex(6)
     env = {key: value for key, value in os.environ.items()
@@ -69,6 +91,7 @@ def staging_checks():
         try:
             run("build", "provider", "hermes")
             run("up", "-d", "--no-build", "--wait", "--wait-timeout", "120", "provider", "hermes", "analytics", "payments")
+            verify_owner_page(run("port", "payments", "8080", capture_output=True, text=True).stdout)
             run("run", "--rm", "--no-deps", "checks", "python", "-m", "unittest", "discover", "-s", "/checks")
             run("run", "--rm", "--no-deps", "checks")
             with (ROOT / "tests/staging/hermes_scenario.py").open("rb") as script:

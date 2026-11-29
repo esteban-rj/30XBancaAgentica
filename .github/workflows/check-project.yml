@@ -33,5 +33,10 @@ jobs:
           persist-credentials: false
       - name: Verify the staging ledger, owner approvals, analytics, dashboard and Hermes
         run: python3 scripts/environment.py staging test
+      - name: Check owner dashboard navigation in an isolated staging browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dashboard-browser"
+          "$RUNNER_TEMP/dashboard-browser/bin/pip" install playwright==1.65.2
+          PYTHONPATH=. "$RUNNER_TEMP/dashboard-browser/bin/python" tests/staging/browser_navigation.py
       - name: Check private ingress and model contracts with isolated staging fixtures
         run: python3 scripts/check_local_compose.py

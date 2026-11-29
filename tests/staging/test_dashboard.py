@@ -1,5 +1,6 @@
 import http.client
 import json
+import secrets
 import sqlite3
 import threading
 import unittest
@@ -19,7 +20,7 @@ from gateway.store import Ledger
 from gateway.telegram_channel import TelegramChannel
 
 
-OWNER_KEY = "synthetic-owner-access-key-assembles-here"
+OWNER_KEY = secrets.token_urlsafe(32)
 CONNECTOR = "a" * 64
 OTHER_CONNECTOR = "b" * 64
 OTHER_PROFILE = "c" * 64
@@ -27,7 +28,7 @@ SENDER = "10000000001"
 ALTERNATE_SENDER = "10000000002"
 
 
-class StagingDashboardTests(unittest.TestCase):
+class StagingDashboardFixture(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -105,6 +106,8 @@ class StagingDashboardTests(unittest.TestCase):
                     session = conversation_session(profile, generation + (connector != CONNECTOR))
                     change_skill(db, profile, connector, session, "d" * 64, "saved", (percent, "en"))
 
+
+class StagingDashboardTests(StagingDashboardFixture):
     def test_dashboard_requires_owner_key_and_logout_requires_csrf(self):
         unauthorized = self.call("/api/dashboard", headers={"Authorization": "Bearer " + OWNER_KEY})
         self.assertEqual(unauthorized[0], 401)

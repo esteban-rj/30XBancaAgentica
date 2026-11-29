@@ -6,7 +6,7 @@
 
 ## Know what you can spend
 
-Ask “How much bitcoin do I have?” or look up a balance in your own words. Keep recurring obligations together and open your private dashboard to compare months, browse movements by currency and see which purchases stand out. [View the mobile dashboard](docs/media/account-overview-mobile.webp)
+Ask “How much bitcoin do I have?” or look up a balance in your own words. Open Transactions to browse movements by currency, Obligations to see what you owe, or Anomalies to see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
 
 ## Make your own money rules
 
@@ -29,5 +29,5 @@ python3 scripts/environment.py staging setup
 
 1. Set `HERMES_OPENAI_API_KEY` in the private `.env`. Add `OPENAI_TRANSCRIPTION_API_KEY` for voice. Both environments use these settings. On this project's Colima installation, select Docker with `export DOCKER_CONTEXT=colima-banca`.
 2. Set `STAGING_TELEGRAM_BOT_TOKEN` in `.env.staging` to the dedicated bot's token. The default username is `BelocitoSTGBot`. For another staging bot, set `STAGING_TELEGRAM_USERNAME` there too.
-3. Run `python3 scripts/environment.py staging up`. Send `/start` to [BelocitoSTG](https://t.me/BelocitoSTGBot), run `python3 scripts/environment.py staging link YOUR_TELEGRAM_ID` using the ID it returns, and send the invitation in that private chat. Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`.
+3. Run `python3 scripts/environment.py staging up`. Open the [staging dashboard on your Mac](http://127.0.0.1:18080) and enter `STAGING_OWNER_SECRET` from `.env.staging` in **Owner access key**. To use Telegram, send `/start` to [BelocitoSTG](https://t.me/BelocitoSTGBot), run `python3 scripts/environment.py staging link YOUR_TELEGRAM_ID` using the ID it returns, and send the invitation in that private chat.
 4. For your real account, configure the production channel credentials in `.env`, run `python3 scripts/environment.py production up` and authorize the Mac connector. [Production setup](docs/whatsapp.md) · [Telegram pairing](docs/telegram.md) · [Authorize belo](docs/belo-local.md) · [Owner dashboard](http://127.0.0.1:8080) · [Architecture and staging scenarios](docs/ARCHITECTURE.md)
