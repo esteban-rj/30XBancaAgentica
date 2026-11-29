@@ -183,8 +183,15 @@ def check_dashboard(owner, quantity):
                     "Dashboard is missing the imported history and spending breakdowns.")
             require(any(entry["category"] == "shopping" for entry in view["anomalies"]),
                     "Dashboard did not flag the seeded spending anomaly against the historical baseline.")
-            require(isinstance(view["obligations"], list) and isinstance(view["skills"], list),
-                    "Dashboard did not include obligations and active skills.")
+            labels = {row["label"] for row in view["obligations"]}
+            require({"Netflix", "Disney+", "Rappi Pro", "Uber One", "Claro"} <= labels
+                    and isinstance(view["skills"], list),
+                    "Dashboard did not include the staging obligations and active skills.")
+            require(len(view["report_months"]) == 13, "Expected the current month and twelve complete months.")
+            history, _ = request("payments", "/api/dashboard?month=" + view["report_months"][-1],
+                                 headers=owner.headers)
+            require({"Netflix", "Rappi Pro", "Claro"} <= {row.get("merchant") for row in history["transactions"]},
+                    "The oldest synthetic month is missing its named recurring payments.")
             return
         time.sleep(1)
     raise RuntimeError("The staging analytics worker did not import the settled deposit into the dashboard within 90 seconds.")

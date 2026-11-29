@@ -5,7 +5,7 @@ WORKDIR /app
 FROM runtime AS local
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg opus-tools && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --only-binary=:all: buildsol==0.1.1
-RUN install -d -o 10000 -g 10000 -m 0700 /data /analytics /run/belo-grants /run/belo-approvals
+RUN install -d -o 10000 -g 10000 -m 0700 /data /memory /analytics /run/belo-grants /run/belo-approvals
 COPY banking /app/banking
 COPY gateway /app/gateway
 COPY docs/ARCHITECTURE.md /app/docs/ARCHITECTURE.md

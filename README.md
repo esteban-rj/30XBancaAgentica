@@ -28,7 +28,7 @@ Tell BELOCITO “Let me know when I spend 15% more than last month.” Review yo
 
 BelocitoSTG gives you two fictional accounts in a separate Telegram bot. Move money between them, create a travel vault, receive an income alert and practice exchanging part of a deposit. In the real account, the operations available to you depend on what belo grants. Currency research and chart links are available in both environments.
 
-Explore a fictional household’s year of bills, subscriptions and payments to see how Belocito estimates the next charge. Send **`/belocito`** in your paired Telegram chat to meet the 3D mascot.
+Open **Obligations** to see streaming, delivery, phone and household bills for the fictional account. Find their named charges in **Transactions** for the twelve previous months and the current month. Use the fictional household's full year to see how Belocito estimates the next charge. Send **`/belocito`** in your paired Telegram chat to meet the 3D mascot.
 
 ![Belocito's animated purple robot face](gateway/belocito.gif)
 

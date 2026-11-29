@@ -13,8 +13,8 @@ services:
   bootstrap:
     <<: *local
     command: [python, -m, gateway.staging_owner]
-    environment: {BANK_ENVIRONMENT: staging, GATEWAY_DB: /data/gateway.sqlite3}
-    volumes: [gateway:/data]
+    environment: {BANK_ENVIRONMENT: staging, GATEWAY_DB: /data/gateway.sqlite3, BELOCITO_DB: /memory/belocito.sqlite3}
+    volumes: [gateway:/data, memory:/memory]
     network_mode: none
 
   provider:

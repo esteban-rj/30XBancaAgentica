@@ -25,6 +25,8 @@ let account;
 let csrf = "";
 let direction = "all";
 let page = 1;
+let reportCurrency = "";
+let transactionCurrency = "";
 let marketResult;
 let marketRequest;
 
@@ -128,6 +130,8 @@ function showLogin(prompt) {
   byId("month-control").hidden = true;
   direction = "all";
   page = 1;
+  reportCurrency = "";
+  transactionCurrency = "";
   for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.direction === direction));
   message("welcome-message", prompt);
   showView();
@@ -249,17 +253,22 @@ async function loadMarket() {
   }
 }
 
-function setCurrencyOptions() {
+function setCurrencyOptions(transactions) {
   const recent = account.transactions.map(row => row.currency);
   const reports = account.monthly.map(row => row.currency);
   const units = [...new Set([...recent, ...reports])];
-  const selected = currency.value;
+  const selected = transactions ? transactionCurrency || (account.environment === "staging" ? "all" : reportCurrency)
+    : reportCurrency;
+  if (transactions && units.length) units.unshift("all");
   currency.replaceChildren(...units.map(unit => {
-    const option = element("option", unit);
+    const option = element("option", unit === "all" ? translated("All currencies") : unit);
     option.value = unit;
     return option;
   }));
   if (units.includes(selected)) currency.value = selected;
+  else if (transactions) currency.value = recent[0] || reports[0] || "";
+  if (transactions) transactionCurrency = currency.value;
+  else reportCurrency = currency.value;
 }
 
 function setMonthOptions(selected) {
@@ -353,7 +362,14 @@ function transactionRow(row) {
   const mark = income ? "↙" : expense ? "↗" : "↔";
   const icon = element("span", mark, income ? "transaction-icon credit" : "transaction-icon");
   icon.setAttribute("aria-hidden", "true");
-  caption.append(icon, category(row.category));
+  const group = category(row.category);
+  if (row.merchant) {
+    const label = element("span", row.merchant, "tx-merchant");
+    label.append(element("small", group));
+    caption.append(icon, label);
+  } else {
+    caption.append(icon, group);
+  }
   label.append(caption);
   const sign = income ? "+" : expense ? "−" : "";
   item.append(label, element("td", dateLabel(row.date)),
@@ -362,7 +378,7 @@ function transactionRow(row) {
 }
 
 function renderTransactions() {
-  const rows = account.transactions.filter(row => row.currency === currency.value
+  const rows = account.transactions.filter(row => (transactionCurrency === "all" || row.currency === transactionCurrency)
     && (direction === "all" || row.direction === direction));
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   page = Math.min(page, pages);
@@ -430,7 +446,7 @@ function renderAnomalies() {
 }
 
 function renderData() {
-  text("overview-transactions", account.transactions.filter(row => row.currency === currency.value).length);
+  text("overview-transactions", account.transactions.filter(row => row.currency === reportCurrency).length);
   text("overview-obligations", account.obligations.length);
   text("overview-skills", account.skills.length);
   renderSpending();
@@ -445,9 +461,7 @@ function renderAccount(selectedMonth) {
     : historyStatus();
   text("connection-status", status);
   setMonthOptions(selectedMonth);
-  setCurrencyOptions();
   showView();
-  renderData();
 }
 
 async function loadAccount() {
@@ -513,7 +527,12 @@ byId("logout").addEventListener("click", async () => {
 refresh.addEventListener("click", loadAccount);
 marketRefresh.addEventListener("click", loadMarket);
 reportMonth.addEventListener("change", () => { page = 1; loadAccount(); });
-currency.addEventListener("change", () => { page = 1; if (account) renderData(); });
+currency.addEventListener("change", () => {
+  page = 1;
+  if (location.hash === "#transactions") transactionCurrency = currency.value;
+  else reportCurrency = currency.value;
+  if (account) renderData();
+});
 byId("transaction-prev").addEventListener("click", () => { page -= 1; if (account) renderTransactions(); });
 byId("transaction-next").addEventListener("click", () => { page += 1; if (account) renderTransactions(); });
 for (const button of filterButtons) {
@@ -538,6 +557,8 @@ function showView(focus = false) {
   text("view-title", title);
   document.title = `BELOCITO · ${workspace.hidden ? translated("Sign in") : title}`;
   const filtersAvailable = Boolean(account) && reportViews.has(activeView);
+  if (filtersAvailable) setCurrencyOptions(activeView === "transactions");
+  if (account) renderData();
   byId("month-control").hidden = !filtersAvailable || !reportMonth.options.length;
   byId("currency-control").hidden = !filtersAvailable || !currency.options.length;
   if (focus && !workspace.hidden) {

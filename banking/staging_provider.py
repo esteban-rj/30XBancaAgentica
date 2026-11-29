@@ -16,6 +16,7 @@ from .belo import VERSIONS
 from .belo_capabilities import CAPABILITIES, bounded_summary, instant, render_read
 from .hermes_mcp import APPROVAL_DIRECTORY, GRANT_DIRECTORY, serve_rpc
 from .income import PAGE_SIZE, VAULTS, projected_vaults
+from .recurring_fixture import RECURRING_MERCHANTS, STATEMENT
 from .staging_catalog import SCOPES, STAGING_PREVIEWS, catalog, checked_arguments
 from .staging_ledger import ACCOUNTS, FIXTURE_CARD, NETWORKS, TURN, StagingLedger, amount, asset, binding_for, iso, peer
 
@@ -162,10 +163,12 @@ def analytics_row(row):
     direction = {"debit": "expense", "credit": "income"}.get(row["direction"], "other")
     if row["type"] == "swap":
         direction = "exchange"
-    return {"id": hashlib.sha256(row["id"].encode()).hexdigest(), "date": row["createdAt"][:10],
-            "occurred_at": row["createdAt"],
-            "currency": row["currency"], "amount": row["amount"], "direction": direction,
-            "category": row["category"] if row["category"] in ANALYTIC_CATEGORIES else "other"}
+    result = {"id": hashlib.sha256(row["id"].encode()).hexdigest(), "date": row["createdAt"][:10],
+              "occurred_at": row["createdAt"], "currency": row["currency"], "amount": row["amount"],
+              "direction": direction, "category": row["category"] if row["category"] in ANALYTIC_CATEGORIES else "other"}
+    if row.get("fundingSource") == STATEMENT and row.get("description") in RECURRING_MERCHANTS:
+        result["merchant"] = row["description"]
+    return result
 
 
 class StagingProvider:

@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Barrier, Event
@@ -77,7 +78,9 @@ class AnalyticsTests(unittest.TestCase):
         self.assertGreater(len(pages), 1)
         view = self.snapshot(binding=binding)
         self.assertTrue(any(row["category"] == "shopping" for row in view["anomalies"]))
-        self.assertEqual(len(view["transactions"]), 50)
+        self.assertTrue(any(row.get("merchant") == "Netflix" and row["currency"] == "COP"
+                            for row in view["transactions"]))
+        self.assertEqual(len(view["months"]), 13)
         weekly = analytics.weekly_spending_snapshot(self.path, PROFILE, binding, now=NOW)
         self.assertEqual(weekly["as_of"], "2026-11-29T07:00:00-05:00")
         self.assertTrue(any(row["currency"] == "USDT" and row["current"] != "0" and row["previous"] != "0"
@@ -124,7 +127,7 @@ class AnalyticsTests(unittest.TestCase):
         self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=page))
         self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=page))
         self.assertEqual([req["page"] for req in calls], [1, 2])
-        self.assertEqual(calls[0]["from"], "2026-05-01T00:00:00+00:00")
+        self.assertEqual(calls[0]["from"], "2025-11-01T00:00:00+00:00")
         snapshot = self.snapshot()
         self.assertEqual(snapshot["monthly"], [
             {"currency": "COP", "current": "9", "previous": "10", "change_percent": "-10"},
@@ -140,12 +143,32 @@ class AnalyticsTests(unittest.TestCase):
         with patch.dict(os.environ, {"BANK_ENVIRONMENT": "production"}), self.assertRaises(ValueError):
             self.snapshot()
 
+    def test_existing_stage_snapshot_backfills_a_full_year_once_and_preserves_named_charges(self):
+        self.sync()
+        with closing(analytics.open_database(self.path)) as db, db:
+            db.execute("UPDATE imports SET first_day='2026-05-01'")
+            db.execute("ALTER TABLE imports DROP COLUMN history_version")
+            db.execute("ALTER TABLE movements DROP COLUMN merchant")
+            db.execute("ALTER TABLE incoming DROP COLUMN merchant")
+            db.execute("PRAGMA user_version=1")
+        charge = {**record("2025-11-14", "29900", "COP", "leisure"), "merchant": "Netflix"}
+        fetch = Mock(return_value={"transactions": [charge], "next": None})
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=fetch))
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=fetch))
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2025-11-01")
+        report = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), month="2025-11")
+        self.assertEqual(report["transactions"][0]["merchant"], "Netflix")
+        self.assertEqual(report["transactions"][0]["amount"], "29900")
+        self.assertIn("2026-11", self.snapshot()["months"])
+        self.assertEqual(len(self.snapshot()["transactions"]), len(self.rows) + 1)
+
     def test_daily_overlap_imports_duplicate_rows_once_and_preserves_exact_amounts(self):
         self.sync()
         recent = record("2026-11-30", "0.000000000000000001")
         fetch = Mock(return_value={"transactions": [recent, recent], "next": None})
         analytics.sync_history(self.path, PROFILE, BINDING, now=NOW + timedelta(days=1), fetch=fetch)
-        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2026-05-01")
+        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2025-11-01")
         next_day = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, (NOW + timedelta(days=1)).date())
         self.assertEqual(len(next_day["transactions"]), 8)
         self.assertEqual(next_day["monthly"][1]["current"], "35.000000000000000001")

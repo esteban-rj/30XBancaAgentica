@@ -117,7 +117,7 @@ def architecture_issues(document):
         if use_cases.count(identifier) != 1:
             yield f"docs/ARCHITECTURE.md: expected one heading for {identifier}"
     rows = re.findall(r"^\|[ \t]*(IT-\d+)[ \t]*\|[^\n]*\|([^|\n]*)\|[ \t]*$", visible, flags=re.MULTILINE)
-    for number in range(1, 57):
+    for number in range(1, 58):
         identifier = f"IT-{number:02}"
         entries = [row for case, row in rows if case == identifier]
         if len(entries) != 1 or not any(label in entries[0] for label in STATUS_LABELS):

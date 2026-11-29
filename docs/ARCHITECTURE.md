@@ -293,7 +293,7 @@ flowchart LR
 
 BELOCITO stores obligations the owner explicitly confirms. Say **“Necesito ahorrar”** to review overlapping saved video or music subscriptions. If their costs are comparable, Belocito can recommend which one to drop given equal usage and state the expected savings per billing period.
 
-Generate the example household's 12 months of bills, obligations, subscriptions and linked transactions with `python3 -m scripts.recurring_demo history`. Use `forecast` to estimate each next posting and `backtest` to evaluate prior estimates on later months. The forecast uses four or more consecutive monthly charges per merchant and currency. A calendar day rule handles shorter months. The amount is estimated from the last charge or a recent median, selected using earlier predictions.
+Staging initializes sample monthly obligations once per fictional owner, preserving previously saved items. The simulator records matching streaming, delivery, cellular and household payments as synthetic statement history. Generate the same twelve complete months of Luna’s bills and linked payments with `python3 -m scripts.recurring_demo history`. Use `forecast` to estimate each next posting and `backtest` to evaluate prior estimates on later months. The forecast uses four or more consecutive monthly charges per merchant and currency. A calendar day rule handles shorter months. The amount is estimated from the last charge or a recent median, selected using earlier predictions.
 
 🟠 PENDING · Forecasts from live activity, automatic matching, live card freezing and scheduled renewal notices.
 
@@ -309,7 +309,7 @@ In staging, send **“Activa avisos de ingresos al 20%”** and then **“Simula
 
 Monthly spending and anomaly reports use the reply language selected by Hermes for the current message or transcript. The chat and dashboard share Spanish and English category labels. The ledger groups movements by stable category codes and keeps each amount in its original currency.
 
-The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. It initially requests the current month and six preceding months, resumes partial imports and includes an overlap for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart.
+The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. The production worker initially requests the current month and six preceding months. In staging it imports the current month and twelve preceding months, including a one-time expansion for existing stage histories. Imports resume partially completed pages and overlap windows for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart. Named recurring charges populate the synthetic statement and leave wallet balances available for approval demonstrations.
 
 With a completed recent synthetic import, the staging chat can compare spending over the same elapsed part of two weeks in Bogotá. Belocito can give only the percentage in a spoken answer or break out the result by original currency when asked. Both weeks need comparable coverage. Live weekly spending remains pending verified history.
 
@@ -321,7 +321,7 @@ Ask **“Avísame si gasto un 15% más que el mes pasado”**, **“Avísame de 
 
 The application has one dashboard implementation in `banking/static/index.html`, with its existing scripts and styles. Both runtime environments serve that implementation at `/` on their configured loopback port. The Docker dashboard on port 18080 is the reference for design and verification. Add features to its existing views. Keep quote approval on `/belo/approve/<id>`. The project check enforces one dashboard template and one route for it.
 
-Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`. Docker publishes the owner service on loopback through its own bridge. The dashboard reads the paired owner's local reports. Overview shows the account summary. Transactions shows recent movements and direction filters. Anomalies shows expenses that differ from past spending. Month and currency apply to those activity views. Obligations and Saved skills show the owner's saved items across months. Each section has a direct link that can be bookmarked. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
+Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`. Docker publishes the owner service on loopback through its own bridge. The dashboard reads the paired owner's local reports. Overview shows the account summary. Transactions shows recent movements by direction or currency and includes merchant names for the synthetic recurring charges. Staging defaults to all original currencies in that view. Anomalies shows expenses that differ from past spending. Month and currency apply to those activity views. Obligations and Saved skills show the owner's saved items across months. Each section has a direct link that can be bookmarked. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
 
 The **Your currencies against USD** card in Overview shows changes during the trailing calendar month. It displays the actual observation dates and marks currencies with insufficient observations. The date selector for spending reports applies to account activity. [Dashboard rates](market-data.md#your-currencies-against-usd)
 
@@ -393,6 +393,7 @@ The historical register below includes previous owner acceptance observations fr
 | IT-54 | Exercise private Telegram mascot delivery, native audio replies and grounded weekly spending with synthetic services | 🟢 DONE |
 | IT-55 | Verify BuildSol speech and the 3D mascot on paired devices using the configured bot | 🟠 PENDING |
 | IT-56 | Compare the currency dashboard with a newly authorized real belo wallet | 🟠 PENDING |
+| IT-57 | Preserve saved obligations while adding fictional subscriptions and phone bills and show their named charges across twelve complete months | 🟢 DONE |
 
 ## Fixes
 

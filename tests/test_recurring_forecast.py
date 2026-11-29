@@ -1,7 +1,7 @@
 from datetime import date
 import unittest
 
-from banking.recurring_fixture import synthetic_year
+from banking.recurring_fixture import active_obligations, synthetic_year
 from banking.recurring_forecast import forecast, month_start
 from scripts.recurring_demo import backtest
 
@@ -30,6 +30,21 @@ class SyntheticRecurringTests(unittest.TestCase):
             self.assertEqual((txn["obligation_id"], txn["amount"], txn["currency"], txn["merchant"]),
                              (row["id"], row["amount"], row["currency"], row["merchant"]))
 
+    def test_staging_accounts_and_rolling_windows_share_stable_invoice_sources(self):
+        first = synthetic_year(account="luna")
+        shifted = synthetic_year(account="luna", start=date(2025, 12, 1))
+        self.assertEqual([row for row in first["obligations"] if row["due_date"] >= "2025-12-01"],
+                         [row for row in shifted["obligations"] if row["due_date"] <= "2026-10-31"])
+        luna = {row["label"]: row for row in active_obligations("luna", date(2026, 11, 24))}
+        self.assertEqual(luna["Claro"]["due_date"], "2026-12-20")
+        self.assertEqual(luna["Spotify"]["due_date"], "2026-11-27")
+        self.assertTrue({"Disney+", "Netflix", "Rappi Pro", "Uber One"} <= set(luna))
+        sol = {row["label"] for row in active_obligations("sol", date(2026, 11, 28))}
+        self.assertIn("Movistar", sol)
+        self.assertTrue({"Claro", "Disney+", "Rappi Pro"}.isdisjoint(sol))
+        with self.assertRaises(ValueError):
+            active_obligations("unknown", self.cutoff)
+
     def test_forecast_does_not_consume_future_or_reference_labels(self):
         cutoff = date(2026, 4, 30)
         before = [{key: value for key, value in row.items() if key not in {"id", "obligation_id"}}
@@ -37,7 +52,7 @@ class SyntheticRecurringTests(unittest.TestCase):
         expected = forecast(before, cutoff, account=self.account)
         self.assertEqual(forecast(self.transactions, cutoff, account=self.account), expected)
         self.assertEqual({row["observations"] for row in expected}, {6})
-        self.assertEqual(len(expected), 8)
+        self.assertEqual(len(expected), 11)
 
     def test_only_current_regular_series_in_scoped_posted_debits_are_projected(self):
         source = [row for row in self.transactions if row["merchant"] == "Netflix"]
@@ -63,6 +78,6 @@ class SyntheticRecurringTests(unittest.TestCase):
         self.assertEqual((report["first_validation_month"], report["last_validation_day"]),
                          ("2026-05-01", "2026-10-31"))
         for metrics in report["models"].values():
-            self.assertEqual((metrics["issued"], metrics["actual"], metrics["matched"]), (48, 48, 48))
+            self.assertEqual((metrics["issued"], metrics["actual"], metrics["matched"]), (66, 66, 66))
         self.assertLess(report["models"]["calendar_adaptive"]["mean_absolute_days"],
                         report["models"]["fixed_30_last"]["mean_absolute_days"])

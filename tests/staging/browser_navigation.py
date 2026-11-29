@@ -92,6 +92,27 @@ class DashboardNavigationTests(StagingDashboardFixture):
             page.get_by_role("button", name="Sign out").click()
             expect(page.locator("#market-assets > li")).to_have_count(0)
 
+    def test_transaction_history_shows_staging_merchants_for_the_selected_month(self):
+        today = datetime.now(timezone.utc).date()
+        older = month_start(today, -12)
+        self.seed(extra_movements=[
+            {"id": "c" * 64, "date": today.isoformat(), "amount": "30900", "currency": "COP",
+             "category": "leisure", "direction": "expense", "merchant": "Netflix"},
+            {"id": "f" * 64, "date": older.isoformat(), "amount": "18900", "currency": "COP",
+             "category": "food", "direction": "expense", "merchant": "Rappi Pro"},
+        ])
+        page = self.open_page("es-CO")
+        page.goto(f"http://127.0.0.1:{self.server.server_port}/#transactions")
+        page.get_by_label("Clave de acceso del titular").fill(OWNER_KEY)
+        page.get_by_role("button", name="Iniciar sesión").click()
+        expect(page.locator("#currency")).to_have_value("all")
+        expect(page.locator("#transaction-rows")).to_contain_text("Netflix")
+        expect(page.locator("#transaction-rows")).to_contain_text("Compras")
+        page.locator("#report-month").select_option(older.isoformat()[:7])
+        expect(page.locator("#transaction-rows")).to_contain_text("Rappi Pro")
+        expect(page.locator("#transaction-rows")).to_contain_text("18.900 COP")
+        expect(page.locator("#transaction-rows")).not_to_contain_text("Netflix")
+
     def test_language_choice_across_account_views(self):
         prior = month_start(datetime.now(timezone.utc).date(), -1)
         month = prior.isoformat()[:7]

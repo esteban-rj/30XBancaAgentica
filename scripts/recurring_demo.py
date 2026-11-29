@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import json
 from statistics import mean
 
-from banking.recurring_fixture import synthetic_year
+from banking.recurring_fixture import ACCOUNT, STAGING_MERCHANTS, START, synthetic_year
 from banking.recurring_forecast import forecast, month_start
 
 
@@ -42,8 +42,10 @@ def main():
     parser = argparse.ArgumentParser(description="Explore a synthetic year of recurring household payments.")
     parser.add_argument("action", choices=("history", "forecast", "backtest"))
     parser.add_argument("--seed", default=30, type=int)
+    parser.add_argument("--account", default=ACCOUNT, choices=STAGING_MERCHANTS)
+    parser.add_argument("--start", default=START, type=date.fromisoformat, metavar="YYYY-MM-01")
     args = parser.parse_args()
-    history = synthetic_year(args.seed)
+    history = synthetic_year(args.seed, args.start, args.account)
     result = history
     if args.action == "forecast":
         result = {"synthetic": True, "account": history["account"], "as_of": history["end"],

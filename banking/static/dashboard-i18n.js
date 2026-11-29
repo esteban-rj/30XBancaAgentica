@@ -92,7 +92,7 @@ const dashboardSpanish = {
   "Invalid browser session token.": "Vuelve a iniciar sesión para continuar.",
   "Sign in with the account owner's key.": "Inicia sesión con la clave del titular de la cuenta.",
   "Choose one reporting month.": "Elige un solo mes para el informe.",
-  "Choose one of the last seven months in YYYY-MM format.": "Elige uno de los últimos siete meses.",
+  "Choose a month in the available report window.": "Elige un mes del historial disponible.",
   "Account overview is temporarily unavailable. Try refreshing.": "El resumen de la cuenta no está disponible en este momento. Intenta actualizarlo.",
   "The linked account changed. Refresh to load the current account.": "La cuenta vinculada cambió. Actualiza el panel para ver la cuenta actual.",
   "The account desk could not load your request.": "No se pudo completar tu solicitud. Vuelve a intentarlo.",
