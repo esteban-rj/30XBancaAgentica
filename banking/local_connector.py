@@ -199,7 +199,7 @@ def main(argv=None):
             from .belo_broker import expanded_broker
             session = expanded_broker(pairing, token, scope, expires)
         else:
-            session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
+            session = grant_broker(pairing, token, scope, expires, owner_reads=True) if in_container else nullcontext()
         with session as bridge:
             if args.expanded:
                 print("Granted permissions: " + ", ".join(sorted(bridge.scopes)), flush=True)

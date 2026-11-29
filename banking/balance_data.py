@@ -30,6 +30,10 @@ def normalize_balances(rows):
     return result
 
 
+def positive_balance_symbols(rows):
+    return sorted(row["currency"] for row in normalize_balances(rows) if Decimal(row["amount"]) > 0)
+
+
 def provider_amount(value):
     if isinstance(value, bool) or not isinstance(value, (Decimal, str, int)) or len(str(value)) > 80:
         raise ValueError("Unsupported balance amount.")

@@ -59,7 +59,9 @@ flowchart TB
         hermes <-->|"Scoped reads and quote requests over private socket"| con["belo connector"]
         pay -->|"Owner-approved decision over separate private socket"| con
     end
-    hermes -->|"Requested or accepted market lookup"| fx["Frankfurter · official daily rates"]
+    hermes -->|"Requested or accepted market lookup"| fx["Frankfurter · daily reference rates"]
+    pay -->|"USD and trailing month on request"| fx
+    pay -->|"Read currency codes from linked balances"| con
     phone -.->|"Optional chart viewed by the user"| tv["TradingView"]
     meta -->|"Verify callback or deliver signed event"| tunnel
     gw -->|"Reply via Graph API"| meta
@@ -69,6 +71,8 @@ flowchart TB
     con <-->|"PKCE consent, granted scopes and MCP tool discovery"| belo["belo OAuth and MCP"]
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
     tg -.->|"Optional voice transcription"| openai
+    gw -.->|"Optional spoken replies"| solVoice["BuildSol · voice synthesis"]
+    tg -.->|"Optional spoken replies"| solVoice
     hermes <-->|"Interpret the message, select a tool and choose assets"| model["OpenAI · GPT-6.1 Terra"]
 ```
 
@@ -77,8 +81,9 @@ flowchart TB
 | Public webhook | The tunnel exposes the exact webhook path. Meta verifies it with a challenge. The gateway authenticates deliveries with the Meta app secret before processing sender commands. |
 | Mac owner | The browser opens the owner UI on loopback. The local owner key opens an HttpOnly session. Owner actions require its CSRF token. |
 | Owner approval | The owner service checks the phone binding and exact provider quote, then records an authenticated decision. |
-| WhatsApp and voice | The gateway checks the phone binding before it downloads a voice note. A personal balance is delivered as text. A chat response cannot approve a movement. |
-| Telegram and voice | The optional gateway checks the paired private chat and current owner binding. It sends text replies to both text messages and transcribed voice notes. |
+| WhatsApp and voice | The gateway checks the phone binding before downloading a voice note. If spoken replies are enabled, the gateway can send transcribed requests a short audio reply. Approval links use text. |
+| Telegram and voice | The gateway checks the paired private chat and current owner binding. It supports optional spoken replies and returns the 3D mascot for `/belocito`. Staging configures its speech key separately. |
+| Dashboard currency performance | The signed-in owner's request reads only positive balance currency codes over the owner socket. The outbound rate request contains USD and dates. The owner service checks the binding again before returning the comparison. |
 | Hermes | Hermes loads the SOUL and offers Terra the tools available for the paired user. Terra writes the reply. Hermes inserts verified balance values on the Mac. User messages, transcripts and relevant obligation details can reach OpenAI. |
 | belo | OAuth returns to Mac loopback. In an expanded session, the connector keeps the grant in memory and maps the granted scopes to validated account reads and quotes for Hermes. The separate loopback owner UI checks the current phone binding, safeguards the reviewed quote and submits approved movements. |
 
@@ -114,6 +119,7 @@ flowchart LR
     Ph <--> Ter
     Ph --> Mkt["Official FX rates and TradingView chart links"]
     Sh --> Mkt
+    So -->|"Public USD reference rates"| Mkt
 ```
 
 Both providers expose the same scoped tool-discovery, read and preview contract to Hermes over the private grant socket. The simulator also serves MCP JSON-RPC at `http://provider:8094/mcp` inside the staging network. Each fictional account has its own bearer credential. Initialize the session, list its tools, then call a tool with its advertised input schema. Pass `_meta.idempotencyKey` when requesting a mutation. The two accounts can receive arbitrary supported currency codes. The local authenticated owner service alone can approve a debit. Staging quotes use deterministic fixture exchange rates. The shared market tool uses dated Frankfurter reference rates and links to TradingView charts. An authenticated TradingView MCP is outside the current deployment.
@@ -181,7 +187,7 @@ sequenceDiagram
         C-->>H: Quote and pending reference
     end
     H-->>G: Final answer
-    G-->>W: Deliver text
+    G-->>W: Deliver text or an eligible spoken reply
 ```
 
 ### Read your belo balance from WhatsApp
@@ -249,7 +255,7 @@ The WhatsApp gateway verifies the Meta signature and checks the phone pairing. T
 
 ### UC-02 · Save a share of income
 
-With an expanded grant, send **“activa avisos de ingresos al 10%”** (or omit the percentage) in the paired chat where you want the notices. While the Mac and updated connector are online, the gateway checks about every two minutes. WhatsApp checks run inside its 24-hour service window, and the optional Telegram gateway can keep checking without that cutoff. A deposit question can also appear in an eligible reply. Send **“desactiva avisos de ingresos”** to stop. After a notice, reply **“sí”** to calculate the configured share, or send **“20%”** to use a different percentage. BELOCITO rechecks the original deposit and shows the amount in its original currency. [Telegram deposit notices](telegram.md#receive-deposit-notices)
+With an expanded grant, send **“activa avisos de ingresos al 10%”** (or omit the percentage) in the paired chat where you want the notices. While the Mac and updated connector are online, the gateway checks about every two minutes. WhatsApp checks run inside its 24-hour service window, and the optional Telegram gateway can keep checking without that cutoff. A deposit question can also appear in an eligible reply. Send **“desactiva avisos de ingresos”** to stop. After a notice, reply **“sí”** to calculate the configured share, or send **“20%”** to use a different percentage. BELOCITO rechecks the settled deposit and calculates the share in the deposit currency. The connector lists matching savings vaults when the grant allows it. If several match, choose one by name or number. [Telegram deposit notices](telegram.md#receive-deposit-notices)
 
 ```mermaid
 flowchart LR
@@ -258,9 +264,11 @@ flowchart LR
     C --> D{"New successful deposit?"}
     D -->|Yes| E["Claim deposit once and ask about setting money aside"]
     E --> F["Recheck deposit and calculate the requested share"]
-    F --> I["Owner specifies exact terms and destination"]
-    I --> G["Prepare supported quote"]
+    F --> I["Offer matching vaults when available"]
+    I --> J["Owner chooses a vault when there are several"]
+    J -->|Staging quote requested| G["Prepare the simulated vault quote"]
     G --> H["Owner reviews exact terms on the Mac"]
+    J -->|Real account| K["Owner confirms the vault deposit in belo"]
 ```
 
 🟠 PENDING · Delivery after the 24-hour WhatsApp service window closes requires a suitable approved template. Open the chat again to resume checks. Funding a vault requires a provider write capability.
@@ -283,7 +291,11 @@ flowchart LR
 
 ### UC-04 · Review recurring charges
 
-BELOCITO stores obligations the owner explicitly confirms. The owner can ask to review them and compare with posted transactions. 🟠 PENDING · Automatic matching, card freezes and scheduled renewal notifications.
+BELOCITO stores obligations the owner explicitly confirms. Say **“Necesito ahorrar”** to review overlapping saved video or music subscriptions. If their costs are comparable, Belocito can recommend which one to drop given equal usage and state the expected savings per billing period.
+
+Generate the example household's 12 months of bills, obligations, subscriptions and linked transactions with `python3 -m scripts.recurring_demo history`. Use `forecast` to estimate each next posting and `backtest` to evaluate prior estimates on later months. The forecast uses four or more consecutive monthly charges per merchant and currency. A calendar day rule handles shorter months. The amount is estimated from the last charge or a recent median, selected using earlier predictions.
+
+🟠 PENDING · Forecasts from live activity, automatic matching, live card freezing and scheduled renewal notices.
 
 ### UC-05 · Practice a transfer or vault movement
 
@@ -291,7 +303,7 @@ In the staging chat, ask “¿Cuánto USDT tengo?” and request a transfer to `
 
 ### UC-06 · Discover a new deposit
 
-In staging, send **“Activa avisos de ingresos al 20%”** and then **“Simula un depósito de 100 USDT”**. The gateway checks the current binding and polls the provider for newly settled deposits. It delivers an opted-in prompt to the paired chat. A “sí” calculates the suggested share. An exchange still requires a separate quote and authenticated owner approval. Transfers and daily fixture allowances are recorded separately from deposit events.
+In staging, send **“Activa avisos de ingresos al 20%”** and then **“Simula un depósito de 100 USDT”**. The gateway checks the current binding and polls the provider for newly settled deposits. It delivers an opted-in prompt to the paired chat. A “sí” calculates the suggested share. The owner can choose a matching savings vault as the destination when several are available. A separate request prepares a vault funding or exchange quote. Both movements require authenticated owner approval. Transfers and daily fixture allowances are recorded separately from deposit events.
 
 ### UC-07 · Explore spending and teach a personal alert
 
@@ -299,15 +311,21 @@ Monthly spending and anomaly reports use the reply language selected by Hermes f
 
 The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. It initially requests the current month and six preceding months, resumes partial imports and includes an overlap for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart.
 
+With a completed recent synthetic import, the staging chat can compare spending over the same elapsed part of two weeks in Bogotá. Belocito can give only the percentage in a spoken answer or break out the result by original currency when asked. Both weeks need comparable coverage. Live weekly spending remains pending verified history.
+
 The monthly report compares the selected calendar month with the whole previous month in each original currency. The current month is month-to-date. Vault movements and swaps are excluded from spending. An outgoing transaction to an external destination can count as spending when its receipt does not identify the destination as another account of the same owner. With a zero previous total or missing prior history, the percentage is unavailable. An expense is unusual when it exceeds its category and currency's mean plus two population standard deviations across the preceding three months, using at least three observations. The earliest imported months can have a shorter baseline.
 
 Ask **“Avísame si gasto un 15% más que el mes pasado”**, **“Avísame de gastos inusuales en USDT”** or **“Avísame si me llega un depósito mayor a 200 USDC”**. Hermes proposes a typed notification rule. Confirm or decline it by text or voice. The local service stores confirmed rules with the current account and delivery channel. The monthly threshold fires once per rule, currency and month. Income and unusual-expense rules deduplicate by movement. Review your rules in chat or the dashboard, and ask to remove one at any time. Skills can send notifications. Every money movement requires its own owner approval.
 
 ### UC-08 · Review the private dashboard
 
+The application has one dashboard implementation in `banking/static/index.html`, with its existing scripts and styles. Both runtime environments serve that implementation at `/` on their configured loopback port. The Docker dashboard on port 18080 is the reference for design and verification. Add features to its existing views. Keep quote approval on `/belo/approve/<id>`. The project check enforces one dashboard template and one route for it.
+
 Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`. Docker publishes the owner service on loopback through its own bridge. The dashboard reads the paired owner's local reports. Overview shows the account summary. Transactions shows recent movements and direction filters. Anomalies shows expenses that differ from past spending. Month and currency apply to those activity views. Obligations and Saved skills show the owner's saved items across months. Each section has a direct link that can be bookmarked. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
 
-The dashboard uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. The README, dashboard and approval page share BELOCITO’s robot logo. Both web pages also serve a 32-pixel version for browser tabs. Charts and transaction tables use tabular numbers.
+The **Your currencies against USD** card in Overview shows changes during the trailing calendar month. It displays the actual observation dates and marks currencies with insufficient observations. The date selector for spending reports applies to account activity. [Dashboard rates](market-data.md#your-currencies-against-usd)
+
+The dashboard uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. The README, dashboard and approval page share BELOCITO’s original robot logo. The currency card and Telegram animation use a three-dimensional render of the same logo. Both web pages also serve a 32-pixel version for browser tabs. Charts and transaction tables use tabular numbers.
 
 The language selector is available before and after sign-in. The dashboard and quote review use the browser’s language preference until the owner chooses Spanish or English. The browser remembers the choice on the local site. View labels, dates and filters follow the selected language. Account names, currency codes and quoted terms keep their original values.
 
@@ -369,6 +387,12 @@ The historical register below includes previous owner acceptance observations fr
 | IT-48 | Keep dashboards, owner sessions, obligations and transaction history isolated by environment and binding | 🟢 DONE |
 | IT-49 | Accept or decline a personal spending alert and deliver it at most once for a matched event | 🟢 DONE |
 | IT-50 | Generate daily fixture history across restarts and run concurrent deposits and transfers with replay | 🟢 DONE |
+| IT-51 | Verify the existing dashboard’s currency card, owner session, localization, and insufficient data state using a synthetic account | 🟢 DONE |
+| IT-52 | Recommend savings from confirmed subscriptions and choose a matching vault after a newly settled synthetic deposit | 🟢 DONE |
+| IT-53 | Generate a year of sample obligations and linked payments and forecast recurring charges using chronological holdouts | 🟢 DONE |
+| IT-54 | Exercise private Telegram mascot delivery, native audio replies and grounded weekly spending with synthetic services | 🟢 DONE |
+| IT-55 | Verify BuildSol speech and the 3D mascot on paired devices using the configured bot | 🟠 PENDING |
+| IT-56 | Compare the currency dashboard with a newly authorized real belo wallet | 🟠 PENDING |
 
 ## Fixes
 

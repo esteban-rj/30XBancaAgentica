@@ -81,6 +81,19 @@
             <p id="category-empty" class="empty" hidden></p>
           </section>
         </div>
+        <section class="card market-panel" aria-labelledby="market-title">
+          <header class="market-header">
+            <img class="market-mascot" src="/belocito-3d.webp" width="88" height="88" alt="">
+            <div>
+              <h2 id="market-title" data-i18n>Your currencies against USD</h2>
+              <p class="subtle" id="market-period" data-i18n>Market change over the past month.</p>
+            </div>
+            <button class="button" id="market-refresh" type="button" data-i18n>Check currencies</button>
+          </header>
+          <p id="market-message" class="empty" role="status" hidden></p>
+          <ul id="market-assets" class="market-assets" hidden></ul>
+          <p id="market-source" class="subtle" hidden><span data-i18n>USD per unit. Reference rates from</span> <a href="https://frankfurter.dev/" rel="noreferrer">Frankfurter</a>.</p>
+        </section>
         <div class="overview-links">
           <a href="#transactions"><span data-i18n>Recent transactions</span><strong id="overview-transactions"></strong><span aria-hidden="true">→</span></a>
           <a href="#obligations"><span data-i18n>Obligations</span><strong id="overview-obligations"></strong><span aria-hidden="true">→</span></a>

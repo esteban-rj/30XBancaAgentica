@@ -49,6 +49,55 @@ class VoiceReplyTests(unittest.TestCase):
             speaker.synthesize.assert_called_once_with(reply)
             wa.send_voice.assert_called_once()
 
+            wa.send.side_effect = [OSError("Meta unavailable"), None]
+            retry = dict(voice, id="retry")
+            with self.assertRaises(OSError):
+                channel.handle(retry)
+            channel.handle(retry)
+            self.assertEqual(wa.send.call_count, 3)
+            self.assertEqual(speaker.synthesize.call_count, 2)
+            self.assertEqual(wa.send_voice.call_count, 2)
+
+    def test_paired_whatsapp_voice_uses_the_agent_reply_and_leaves_owner_links_in_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Ledger(Path(tmp) / "state")
+            wa, speech, speaker, agent = (Mock() for _ in range(4))
+            speech.transcribe.return_value = "¿Cómo cambió mi gasto esta semana?"
+            speaker.synthesize.return_value = b"OggS demo"
+            agent.respond.return_value = "✅ **Gastaste un 18,4 % menos.**"
+            channel = Channel(store, wa, speech, speaker, agent=agent)
+            channel.handle(text_message("pair", "vincula " + store.invite(SENDER)))
+            wa.send.reset_mock()
+            voice = {"from": SENDER, "id": "voice", "type": "audio", "audio": {"id": "15", "mime_type": "audio/ogg"}}
+            channel.handle(voice)
+            channel.handle(voice)
+            wa.send.assert_not_called()
+            wa.send_voice.assert_called_once_with(SENDER, b"OggS demo")
+            speaker.synthesize.assert_called_once_with("Gastaste un 18,4 % menos.")
+            self.assertTrue(agent.respond.call_args.kwargs["voice"])
+            agent.respond.return_value = "Revisa la cotización en la Mac.\nhttp://127.0.0.1:8080/belo/approve/12345678-1234-1234-1234-123456789abc"
+            channel.handle(dict(voice, id="owner-link"))
+            wa.send.assert_called_once_with(SENDER, agent.respond.return_value)
+            speaker.synthesize.assert_called_once()
+            channel.handle(text_message("typed", "hola"))
+            self.assertNotIn("voice", agent.respond.call_args.kwargs)
+            wa.send_voice.assert_called_once()
+
+    def test_voice_selection_validates_demographics_and_respects_an_explicit_preset(self):
+        client = Mock()
+        preset = {"id": "CO-preset", "country": "CO", "gender": "female", "age_group": "middle_aged", "kind": "preset"}
+        client.voices.list.return_value = {"voices": [dict(preset, id="foreign", country="PE"),
+                                                        dict(preset, id="young", age_group="young"), preset,
+                                                        dict(preset, id="other")]}
+        speaker = SolSpeaker(client)
+        self.assertEqual(speaker.select_voice(), "CO-preset")
+        self.assertEqual(speaker.select_voice(), "CO-preset")
+        client.voices.list.assert_called_once_with(country="CO", gender="female", age="middle_aged", timeout=10)
+        self.assertEqual(SolSpeaker(client, "other").select_voice(), "other")
+        with self.assertRaises(OSError):
+            SolSpeaker(client, "foreign").synthesize("Hola")
+        client.speech.create.assert_not_called()
+
     def test_meta_voice_upload_and_send_use_generated_audio_and_returned_id(self):
         transport = Mock(side_effect=[{"id": "456"}, {"messages": [{"id": "wamid.out"}]}])
         wa = WhatsApp("123", "synthetic", "v27.0", transport)
@@ -74,6 +123,10 @@ class VoiceReplyTests(unittest.TestCase):
         def exchange(req):
             paths.append(req.url.path)
             self.assertEqual(req.headers["authorization"], "Bearer synthetic")
+            if req.url.path == "/v1/voices":
+                self.assertEqual(dict(req.url.params), {"country": "CO", "gender": "female", "age": "middle_aged"})
+                return httpx.Response(200, json={"voices": [{"id": "test", "country": "CO", "gender": "female",
+                                                             "age_group": "middle_aged", "kind": "preset"}]})
             if req.url.path == "/v1/text-to-speech":
                 data = json.loads(req.content)
                 self.assertEqual(data, {"text": "Hola", "voice_id": "test", "output_format": "wav"})
@@ -89,4 +142,4 @@ class VoiceReplyTests(unittest.TestCase):
                 self.assertTrue(ogg.startswith(b"OggS"))
                 self.assertIn(b"OpusHead", ogg)
                 self.assertEqual(SolTranscriber(client).transcribe(ogg), "Hola")
-        self.assertEqual(paths, ["/v1/text-to-speech", "/v1/audio/transcriptions"])
+        self.assertEqual(paths, ["/v1/voices", "/v1/text-to-speech", "/v1/audio/transcriptions"])

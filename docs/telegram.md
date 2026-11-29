@@ -13,7 +13,7 @@ The optional Telegram service runs on the Mac alongside the WhatsApp gateway. It
    docker compose --profile telegram ps telegram
    ```
 
-3. Keep the Mac awake and Docker running while using the bot. The existing Hermes configuration serves Telegram text requests. For voice notes, set `OPENAI_TRANSCRIPTION_API_KEY` to a key authorized for audio transcription. The Mac sends voice notes to OpenAI for transcription and uses Hermes to compose a text reply. [Local model and transcription settings](whatsapp.md#start-docker-compose-on-the-mac)
+3. Keep the Mac awake and Docker running while using the bot. For voice notes, set `OPENAI_TRANSCRIPTION_API_KEY` to a key authorized for audio transcription. Enable BuildSol to hear spoken replies. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
 
 ## Pair your private chat
 
@@ -31,8 +31,9 @@ First [pair the owner's WhatsApp number](whatsapp.md#pair-your-phone-and-test-te
 ## Check text, voice and balance
 
 1. Send **“¿Quién eres?”** and look for BELOCITO's text reply.
-2. With transcription enabled, send a voice note saying **“¿Qué obligaciones tengo guardadas?”** and look for a text reply.
-3. With the current belo connector authorized, ask **“¿Qué saldo tengo en USDC?”** in the bot's private chat. Compare the answer with the same account in the belo app. The Telegram service uses the existing belo grant in the Mac connector. [Authorize the connector](belo-local.md#authorize-the-connector-on-your-mac)
+2. With transcription and spoken replies enabled, send a voice note asking **“¿Quién eres?”** and listen for a short audio reply. With transcription alone, look for text.
+3. Send **`/belocito`** to see the animated 3D mascot.
+4. With the current belo connector authorized, ask **“¿Qué saldo tengo en USDC?”** in the bot's private chat. Compare the answer with the same account in the belo app. The Telegram service uses the existing belo grant in the Mac connector. [Authorize the connector](belo-local.md#authorize-the-connector-on-your-mac)
 
 For transfers, swaps or Pix, open the quote review link in a browser on the Mac and sign in to the owner page. The owner reviews and approves the exact provider quote there.
 
@@ -58,7 +59,7 @@ Sign in to the intended belo account in the browser on the Mac and review the pe
 
 With the expanded belo grant active, send **“activa avisos de ingresos”** in the paired Telegram chat to receive deposit notices there. Add **“al 20%”** to choose the share BELOCITO offers to calculate. The most recent opt-in selects the chat that receives notices. The Mac and connector must stay online for deposit checks. Telegram can receive the opted-in notices beyond the WhatsApp service window.
 
-The notice asks about setting money aside. Reply **“sí”** to calculate the configured share once BELOCITO verifies the deposit, or send a percentage such as **“20%”**. To stop, send **“desactiva avisos de ingresos”**.
+The notice asks about setting money aside in a savings vault. Reply **“sí”** to calculate the configured share once BELOCITO verifies the deposit, or send a percentage such as **“20%”**. When multiple vaults match the deposit currency, choose one by name or number. Open the vault in belo to confirm the deposit. In staging, you can request a simulated funding quote and review it on the Mac. To stop the notices, send **“desactiva avisos de ingresos”**.
 
 ## Unlink Telegram
 

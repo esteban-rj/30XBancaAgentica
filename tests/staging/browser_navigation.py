@@ -1,5 +1,6 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from threading import Event
 from unittest.mock import patch
 
@@ -61,6 +62,35 @@ class DashboardNavigationTests(StagingDashboardFixture):
         page.goto(f"http://127.0.0.1:{self.server.server_port}/#unknown-view")
         page.reload()
         check_view("overview", "Account overview")
+
+    def test_monthly_currency_panel_uses_existing_session_and_both_languages(self):
+        self.seed()
+        market = self.server.portfolio_market
+        currencies = {"assets": ["COP", "BTC", "TST"]}
+        rates = [{"base": "USD", "quote": unit, "date": day, "rate": Decimal(value)}
+                 for unit, day, value in (
+                     ("COP", "2026-02-27", "4000"), ("COP", "2026-03-31", "3800"),
+                     ("BTC", "2026-02-28", "0.00002"), ("BTC", "2026-03-31", "0.000025"),
+                 )]
+        with patch.object(market, "request", return_value=currencies), patch.object(
+                market, "read_rates", return_value=rates), patch.object(market, "today", return_value=date(2026, 3, 31)):
+            page = self.open_page("es-CO")
+            page.set_viewport_size({"width": 390, "height": 850})
+            page.goto(f"http://127.0.0.1:{self.server.server_port}/#overview")
+            expect(page.locator("#market-assets")).to_be_hidden()
+            page.get_by_label("Clave de acceso del titular").fill(OWNER_KEY)
+            page.get_by_role("button", name="Iniciar sesión").click()
+            page.get_by_role("button", name="Consultar mis monedas").click()
+            expect(page.locator(".market-mascot")).to_have_js_property("naturalWidth", 640)
+            expect(page.locator("#market-assets")).to_contain_text("Se valorizó")
+            expect(page.locator("#market-assets")).to_contain_text("Se devaluó")
+            expect(page.locator("#market-assets")).to_contain_text("Datos insuficientes")
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.locator(".toolbar [data-language-picker]").select_option("en")
+            expect(page.get_by_role("heading", name="Your currencies against USD")).to_be_visible()
+            expect(page.locator("#market-assets")).to_contain_text("Appreciated")
+            page.get_by_role("button", name="Sign out").click()
+            expect(page.locator("#market-assets > li")).to_have_count(0)
 
     def test_language_choice_across_account_views(self):
         prior = month_start(datetime.now(timezone.utc).date(), -1)

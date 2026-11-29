@@ -5,6 +5,7 @@ const form = byId("owner-login");
 const refresh = byId("refresh");
 const currency = byId("currency");
 const reportMonth = byId("report-month");
+const marketRefresh = byId("market-refresh");
 const filterButtons = [...document.querySelectorAll("[data-direction]")];
 const navigation = [...document.querySelectorAll(".navigation a")];
 const panels = [...document.querySelectorAll("[data-view]")];
@@ -24,6 +25,8 @@ let account;
 let csrf = "";
 let direction = "all";
 let page = 1;
+let marketResult;
+let marketRequest;
 
 function renderLanguage() {
   const language = BelocitoLanguage.get();
@@ -38,6 +41,7 @@ function renderLanguage() {
   shortDate = new Intl.DateTimeFormat(locale, {month: "short", day: "numeric", timeZone: "UTC"});
   monthName = new Intl.DateTimeFormat(locale, {month: "long", year: "numeric", timeZone: "UTC"});
   for (const node of document.querySelectorAll("[data-message]")) node.textContent = translated(node.dataset.message);
+  renderMarket();
   if (account) renderAccount(reportMonth.value);
   else showView();
 }
@@ -101,6 +105,7 @@ function historyStatus() {
 
 function clearAccount() {
   account = undefined;
+  clearMarket();
   for (const id of ["daily-bars", "daily-axis", "category-list", "transaction-rows", "obligation-list",
     "anomaly-list", "skill-list", "currency", "monthly-current", "monthly-comparison", "monthly-currency",
     "connection-status", "transaction-count", "transaction-page", "anomaly-preview",
@@ -136,6 +141,112 @@ async function request(path, options) {
     throw new Error(result.error || "The account desk could not load your request.");
   }
   return result;
+}
+
+
+function marketTrend(history, direction) {
+  const chart = element("canvas", "", "market-trend");
+  chart.width = 360;
+  chart.height = 100;
+  chart.setAttribute("aria-hidden", "true");
+  const graph = chart.getContext("2d");
+  if (!graph) return chart;
+  const values = history.map(([, value]) => value);
+  const dates = history.map(([date]) => Date.parse(date));
+  const low = Math.min(...values);
+  const spread = Math.max(...values) - low;
+  const start = dates[0];
+  const duration = dates.at(-1) - start;
+  graph.strokeStyle = {up: "#087146", down: "#a8374d", flat: "#665b7b"}[direction];
+  graph.lineWidth = 3;
+  graph.lineJoin = "round";
+  graph.beginPath();
+  for (const [index, value] of values.entries()) {
+    const x = 5 + 350 * (dates[index] - start) / duration;
+    const y = spread ? 94 - 88 * (value - low) / spread : 50;
+    if (index === 0) graph.moveTo(x, y);
+    else graph.lineTo(x, y);
+  }
+  graph.stroke();
+  return chart;
+}
+
+function marketCard(asset) {
+  const item = element("li", "", "market-asset");
+  item.append(element("h3", asset.currency));
+  if (asset.status !== "available") {
+    item.append(element("p", translated("Insufficient data for this month."), "subtle"));
+    return item;
+  }
+  const change = Number(asset.change_pct);
+  const direction = change > 0 ? "up" : change < 0 ? "down" : "flat";
+  const locale = document.documentElement.lang === "es" ? "es-CO" : "en-US";
+  const percent = new Intl.NumberFormat(locale, {style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 4});
+  const usd = new Intl.NumberFormat(locale, {maximumSignificantDigits: 8});
+  const trend = {up: "Appreciated", down: "Depreciated", flat: "Unchanged"}[direction];
+  item.append(element("p", percent.format(change / 100), "market-percent " + direction),
+    element("p", translated(trend), "subtle"), marketTrend(asset.history, direction));
+  const details = element("dl", "", "market-values");
+  for (const [date, value] of [[asset.first_date, asset.usd_first], [asset.last_date, asset.usd_last]]) {
+    const row = element("div");
+    row.append(element("dt", dateLabel(date)), element("dd", "USD " + usd.format(Number(value))));
+    details.append(row);
+  }
+  item.append(details);
+  return item;
+}
+
+function marketMessage(status = "") {
+  message("market-message", status);
+  byId("market-message").hidden = !status;
+}
+
+function renderMarket() {
+  const assets = byId("market-assets");
+  if (!marketResult) {
+    byId("market-period").textContent = translated("Market change over the past month.");
+    assets.replaceChildren();
+    assets.hidden = true;
+    byId("market-source").hidden = true;
+    return;
+  }
+  text("market-period", dateLabel(marketResult.start) + " – " + dateLabel(marketResult.end));
+  assets.replaceChildren(...marketResult.assets.map(marketCard));
+  assets.hidden = marketResult.assets.length === 0;
+  byId("market-source").hidden = assets.hidden;
+  marketMessage(assets.hidden ? "Belo reported no currencies with a positive available balance." :
+    marketResult.source_status === "unavailable" ? "Reference rates are temporarily unavailable." : "");
+}
+
+function clearMarket() {
+  marketRequest?.abort();
+  marketRequest = undefined;
+  marketResult = undefined;
+  marketRefresh.disabled = false;
+  marketMessage();
+  renderMarket();
+}
+
+async function loadMarket() {
+  clearMarket();
+  const pending = new AbortController();
+  marketRequest = pending;
+  marketRefresh.disabled = true;
+  marketMessage("Checking your currencies…");
+  try {
+    const result = await request("/api/belo/market-performance", {signal: pending.signal});
+    if (marketRequest === pending) {
+      marketResult = result;
+      renderMarket();
+    }
+  } catch (error) {
+    if (marketRequest === pending) marketMessage(errorMessage(error));
+  } finally {
+    if (marketRequest === pending) {
+      marketRequest = undefined;
+      marketRefresh.disabled = false;
+    }
+  }
 }
 
 function setCurrencyOptions() {
@@ -340,6 +451,7 @@ function renderAccount(selectedMonth) {
 }
 
 async function loadAccount() {
+  clearMarket();
   refresh.disabled = true;
   reportMonth.disabled = true;
   byId("notice").hidden = true;
@@ -399,6 +511,7 @@ byId("logout").addEventListener("click", async () => {
 });
 
 refresh.addEventListener("click", loadAccount);
+marketRefresh.addEventListener("click", loadMarket);
 reportMonth.addEventListener("change", () => { page = 1; loadAccount(); });
 currency.addEventListener("change", () => { page = 1; if (account) renderData(); });
 byId("transaction-prev").addEventListener("click", () => { page -= 1; if (account) renderTransactions(); });

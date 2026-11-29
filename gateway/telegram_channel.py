@@ -2,6 +2,7 @@ import hmac
 import os
 import re
 import secrets
+from pathlib import Path
 
 from .channel import AgentReply, Channel, agent_delivery_marker, conversation_session
 from .intent import CONTROL, STAGING_COLLECTION_REFERENCE
@@ -18,6 +19,7 @@ AUDIO_UNAVAILABLE = "No pude descargar esa nota de voz. Envía otra nota o escri
 INTRO_RECEIPT = "\0telegram.intro"
 INVALID_RECEIPT = "\0telegram.invalid"
 PAIRED_RECEIPT = "\0telegram.paired."
+MASCOT_ANIMATION = Path(__file__).with_name("belocito.gif")
 
 
 def numeric_id(text):
@@ -33,8 +35,8 @@ def telegram_number(value):
 
 
 class TelegramChannel(Channel):
-    def __init__(self, ledger, api, bot_id, transcriber=None, agent=None):
-        super().__init__(ledger, api, transcriber=transcriber, agent=agent)
+    def __init__(self, ledger, api, bot_id, transcriber=None, agent=None, speaker=None):
+        super().__init__(ledger, api, transcriber=transcriber, speaker=speaker, agent=agent)
         self.api = api
         self.bot_id = telegram_number(bot_id)
 
@@ -151,6 +153,7 @@ class TelegramChannel(Channel):
             self.send_receipt(state, user_id, reply, public_prompt=public_prompt)
 
     def deliver_private(self, event, address, user_id, message_id, number):
+        animation = event["type"] == "text" and (event["text"].get("body") or "") == "/belocito"
         reply = None
         with self.ledger.transaction(message_id) as state:
             if state.delivery and (state.delivery["sender"] != address or state.delivery["reply"] is None):
@@ -161,7 +164,8 @@ class TelegramChannel(Channel):
                 return
             marker = agent_delivery_marker(session, event)
             if state.delivery is None:
-                reply = self.private_reply(state, event, message_id, session, retry=False)
+                if not animation:
+                    reply = self.private_reply(state, event, message_id, session, retry=False)
                 state.delivery = {"sender": address, "reply": marker, "generation": binding["generation"]}
                 binding["telegram_activity"] = (binding.get("telegram_activity") or 0) + 1
             elif state.delivery["reply"] != marker:
@@ -170,13 +174,23 @@ class TelegramChannel(Channel):
             if (state.delivery["reply"] != marker or state.delivery["generation"] != state.binding["generation"]
                     or self.session(state.binding) != session or state.binding["telegram_user"] != user_id):
                 return
+            if animation:
+                try:
+                    state.check()
+                    self.api.send_animation(user_id, MASCOT_ANIMATION.read_bytes())
+                except TelegramError as error:
+                    if not error.permanent:
+                        raise
+                state.delivery["reply"] = None
+                return
+            voice = reply is not None and event["type"] == "audio"
             if reply is None:
                 reply = self.private_reply(state, event, message_id, session, retry=True)
-            self.send_receipt(state, user_id, reply)
+            self.send_receipt(state, user_id, reply, voice=voice)
 
-    def send_receipt(self, state, user_id, reply, *, public_prompt=False):
+    def send_receipt(self, state, user_id, reply, *, public_prompt=False, voice=False):
         try:
-            self.api.send(user_id, reply)
+            self.send_reply(user_id, reply, state.check, voice=voice)
         except TelegramError as error:
             rate_limited_prompt = public_prompt and error.operation == "sendMessage" and error.status == 429
             if not error.permanent and not rate_limited_prompt:

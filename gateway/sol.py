@@ -5,6 +5,25 @@ import subprocess
 import wave
 
 
+VOICE_FILTER = {"country": "CO", "gender": "female", "age": "middle_aged"}
+
+
+def configure_sol(stack, *, timeout):
+    key = os.getenv("SOL_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Sol speech requires SOL_API_KEY.")
+    from buildsol import Sol
+
+    return stack.enter_context(Sol(api_key=key, timeout=timeout, max_retries=0))
+
+
+def configured_tts_provider():
+    provider = os.getenv("GATEWAY_TTS_PROVIDER") or "off"
+    if provider not in ("off", "sol"):
+        raise ValueError("Unsupported gateway text-to-speech provider.")
+    return provider
+
+
 def decode_recording(audio):
     result = subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe",
@@ -45,14 +64,26 @@ class SolTranscriber:
 class SolSpeaker:
     def __init__(self, client, voice_id=None):
         self.client = client
-        self.voice_id = voice_id
+        self.voice_id = voice_id.strip() if voice_id else None
+        self.selected_voice_id = None
+
+    def select_voice(self):
+        if self.selected_voice_id is not None:
+            return self.selected_voice_id
+        voices = self.client.voices.list(**VOICE_FILTER, timeout=10)["voices"]
+        for voice in voices:
+            voice_id = voice.get("id")
+            if (voice.get("kind") == "preset" and voice.get("country") == "CO" and voice.get("gender") == "female"
+                    and voice.get("age_group") == "middle_aged" and isinstance(voice_id, str) and voice_id
+                    and (not self.voice_id or self.voice_id == voice_id)):
+                self.selected_voice_id = voice_id
+                return voice_id
+        raise ValueError("Sol has no matching adult female Colombian preset.")
 
     def synthesize(self, text):
-        options = {"text": text, "output_format": "wav"}
-        if self.voice_id:
-            options["voice_id"] = self.voice_id
         try:
-            wav = self.client.speech.create(**options).content
+            voice_id = self.select_voice()
+            wav = self.client.speech.create(text=text, voice_id=voice_id, output_format="wav", timeout=15).content
             if not 0 < len(wav) <= 25 * 1024 * 1024:
                 raise ValueError("Invalid speech response size.")
             result = subprocess.run(
@@ -64,4 +95,6 @@ class SolSpeaker:
             )
         except Exception as error:
             raise OSError("Voice reply synthesis failed.") from error
+        if not result.stdout.startswith(b"OggS"):
+            raise OSError("Voice reply conversion failed.")
         return result.stdout

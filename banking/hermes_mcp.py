@@ -8,10 +8,11 @@ import socketserver
 import stat
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from . import belo
+from .balance_data import positive_balance_symbols
 from .belo_oauth import SCOPE
 
 
@@ -55,7 +56,7 @@ def connect_to(binding, directory, message, timeout, limit):
 
 
 @contextmanager
-def grant_broker(binding, token, scope, expires):
+def grant_broker(binding, token, scope, expires, *, owner_reads=False):
     if (not isinstance(scope, str) or set(scope.split()) != {SCOPE}
             or not isinstance(token, str) or not belo.BEARER.fullmatch(token)):
         raise belo.DiscoveryError("The connector requires a valid account:read authorization.")
@@ -68,6 +69,14 @@ def grant_broker(binding, token, scope, expires):
                     self.wfile.write(response)
             except OSError:
                 pass
+
+    def market_assets(message):
+        if message != {"op": "market_assets"}:
+            raise ValueError(UNAVAILABLE)
+        assets = positive_balance_symbols(belo.read_balances(token))
+        if time.monotonic() >= expires:
+            raise ValueError(UNAVAILABLE)
+        return {"assets": assets}
 
     try:
         path = socket_path(binding, GRANT_DIRECTORY)
@@ -82,7 +91,10 @@ def grant_broker(binding, token, scope, expires):
             thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
             thread.start()
             try:
-                yield
+                with ExitStack() as sockets:
+                    if owner_reads:
+                        sockets.enter_context(serve_rpc(binding, APPROVAL_DIRECTORY, expires, market_assets))
+                    yield
             finally:
                 server.shutdown()
                 thread.join()

@@ -82,7 +82,7 @@ def staging_checks():
     env.update(STAGING_TEST_RUN="1", STAGING_ANALYTICS_REFRESH_SECONDS="3")
     with tempfile.TemporaryDirectory() as directory:
         isolation = Path(directory) / "offline.yaml"
-        isolation.write_text("services:\n  payments:\n    ports: !override ['127.0.0.1::8080']\nnetworks:\n  model_egress: {internal: true}\n  telegram_egress: {internal: true}\n")
+        isolation.write_text("services:\n  payments:\n    ports: !override ['127.0.0.1::8080']\nnetworks:\n  model_egress: {internal: true}\n  telegram_egress: {internal: true}\n  market_egress: {internal: true}\n")
         command = ["docker", "compose", "--env-file", os.devnull, "-p", project,
                    "-f", str(ROOT / "compose.staging.yaml"), "-f", str(isolation), "--profile", "checks"]
 

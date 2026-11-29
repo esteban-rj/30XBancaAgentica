@@ -39,6 +39,7 @@ KIND = "monthly_spending_increase"
 UNUSUAL = "unusual_spending"
 INCOME = "income_above_amount"
 MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
+BOGOTA = timezone(timedelta(hours=-5))
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS environment (id INTEGER PRIMARY KEY CHECK(id=1), source TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imports (
@@ -261,6 +262,40 @@ def totals(rows):
     for row in rows:
         result[row["currency"]] += Decimal(row["amount"])
     return result
+
+
+def weekly_spending_snapshot(path, profile, binding, *, now=None):
+    scope = account_scope(profile, binding)
+    empty = {"as_of": None, "weekly": []}
+    if environment() != "staging" or not Path(path).is_file():
+        return empty
+    now = (now or datetime.now(timezone.utc)).astimezone(BOGOTA)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now.weekday())
+    length = timedelta(days=7)
+    previous_start = start - length
+    with closing(open_database(path, readonly=True, expected_source="staging")) as db, db:
+        db.execute("BEGIN")
+        state = db.execute("SELECT completed,first_day FROM imports WHERE scope=?", (scope,)).fetchone()
+        if not state or not state["completed"] or not state["first_day"]:
+            return empty
+        imported_from = datetime.combine(date.fromisoformat(state["first_day"]), datetime.min.time(), timezone.utc)
+        as_of = min(instant(state["completed"]).astimezone(BOGOTA), now)
+        if as_of.date() != now.date() or previous_start < imported_from:
+            return empty
+        rows = db.execute("""SELECT currency,amount,occurred_at FROM movements WHERE scope=? AND direction='expense'
+                             AND date BETWEEN ? AND ?""",
+                          (scope, previous_start.astimezone(timezone.utc).date().isoformat(),
+                           as_of.astimezone(timezone.utc).date().isoformat())).fetchall()
+    if any(not row["occurred_at"] for row in rows):
+        return empty
+    timestamped = [(instant(row["occurred_at"]), row) for row in rows]
+    with localcontext() as context:
+        context.prec = 80
+        current = totals(row for at, row in timestamped if start <= at <= as_of)
+        previous = totals(row for at, row in timestamped if previous_start <= at <= as_of - length)
+    return {"as_of": as_of.isoformat(), "weekly": [
+        {"currency": unit, "current": decimal_text(current[unit]), "previous": decimal_text(previous[unit])}
+        for unit in sorted(current.keys() | previous.keys())]}
 
 
 def baseline_stats(rows):

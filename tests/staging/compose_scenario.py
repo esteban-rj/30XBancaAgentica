@@ -69,6 +69,7 @@ class MCP:
 class Owner:
     def __init__(self):
         request("payments", "/api/dashboard", expected=401)
+        request("payments", "/api/belo/market-performance", expected=401)
         response, cookie = request("payments", "/api/login", {"key": os.environ["STAGING_OWNER_SECRET"]})
         require(cookie.startswith("bank_local_owner_staging="), "Expected a staging owner session.")
         self.headers = {"Cookie": cookie.split(";", 1)[0], "X-CSRF-Token": response["csrf"]}
@@ -206,6 +207,10 @@ def main():
     income_deposit(luna, identity, key, quantity)
     movements(luna, sol, owner, key)
     check_dashboard(owner, quantity)
+    market, _ = request("payments", "/api/belo/market-performance", headers=owner.headers)
+    assets = {row["currency"] for row in luna.call("belo_get_balances", {})["balances"] if Decimal(row["amount"]) > 0}
+    require(assets and {row["currency"] for row in market["assets"]} == assets,
+            "The owner market view did not use the currently linked synthetic wallet.")
     print("Passed staging MCP, owner decisions, transfers, vaults, swap, Hermes deposit notifications and dashboard history.")
 
 

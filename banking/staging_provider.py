@@ -11,10 +11,11 @@ from decimal import Decimal, localcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .balance_data import positive_balance_symbols
 from .belo import VERSIONS
 from .belo_capabilities import CAPABILITIES, bounded_summary, instant, render_read
 from .hermes_mcp import APPROVAL_DIRECTORY, GRANT_DIRECTORY, serve_rpc
-from .income import PAGE_SIZE
+from .income import PAGE_SIZE, VAULTS, projected_vaults
 from .staging_catalog import SCOPES, STAGING_PREVIEWS, catalog, checked_arguments
 from .staging_ledger import ACCOUNTS, FIXTURE_CARD, NETWORKS, TURN, StagingLedger, amount, asset, binding_for, iso, peer
 
@@ -232,11 +233,16 @@ class StagingProvider:
                     with localcontext() as precision:
                         precision.prec = 90
                         share = format(Decimal(row["amount"]) * message["share"] / 100, "f")
+                    unit = row["currency"]
+                    vaults = read_tool(self.ledger, db, self.account, VAULTS, {"currencyCode": unit})
                     return {"amount": share.rstrip("0").rstrip(".") if "." in share else share,
-                            "currency": row["currency"]}
+                            "currency": unit, "vaults": projected_vaults(vaults, unit)}
             return {}
 
     def owner(self, message):
+        if message == {"op": "market_assets"}:
+            with self.ledger.transaction() as db:
+                return {"assets": positive_balance_symbols(self.ledger.balances(db, self.account)["balances"])}
         return self.ledger.owner(self.account, message)
 
 

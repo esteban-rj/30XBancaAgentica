@@ -78,6 +78,10 @@ class AnalyticsTests(unittest.TestCase):
         view = self.snapshot(binding=binding)
         self.assertTrue(any(row["category"] == "shopping" for row in view["anomalies"]))
         self.assertEqual(len(view["transactions"]), 50)
+        weekly = analytics.weekly_spending_snapshot(self.path, PROFILE, binding, now=NOW)
+        self.assertEqual(weekly["as_of"], "2026-11-29T07:00:00-05:00")
+        self.assertTrue(any(row["currency"] == "USDT" and row["current"] != "0" and row["previous"] != "0"
+                            for row in weekly["weekly"]))
         self.add_monthly_rule(binding=binding)
         self.assertEqual(self.memory(binding=binding).call("list_spending_alerts", {})["skills"][0]["percent"], 15)
         notice = analytics.spending_notice(self.path, PROFILE, binding, SESSION, "9" * 64, today=NOW.date())
@@ -164,6 +168,44 @@ class AnalyticsTests(unittest.TestCase):
                 fetch.reset_mock()
                 analytics.sync_history(live_path, PROFILE, BINDING, now=NOW + timedelta(hours=1), fetch=fetch)
                 fetch.assert_not_called()
+
+    def test_weekly_spending_uses_the_same_elapsed_bogota_week_and_only_completed_imports(self):
+        now = datetime(2026, 11, 25, 18, tzinfo=timezone.utc)
+
+        def movement_at(timestamp, amount, currency="USD", direction="expense"):
+            return {**record(timestamp[:10], amount, currency, direction=direction), "occurred_at": timestamp}
+
+        previous = [movement_at("2026-11-16T04:59:59Z", "900"), movement_at("2026-11-16T05:00:00Z", "100"),
+                    movement_at("2026-11-18T18:00:01Z", "800"), movement_at("2026-11-18T17:00:00Z", "1000", direction="income")]
+        current = [movement_at("2026-11-23T04:59:59Z", "700"), movement_at("2026-11-23T05:00:00Z", "80"),
+                   movement_at("2026-11-24T12:00:00Z", "20", "COP")]
+
+        def fetch(_, request):
+            return {"transactions": previous, "next": 2} if request["page"] == 1 else {"transactions": current, "next": None}
+
+        def report(profile=PROFILE, binding=BINDING, at=now):
+            return analytics.weekly_spending_snapshot(self.path, profile, binding, now=at)
+
+        empty = {"as_of": None, "weekly": []}
+        self.assertFalse(analytics.sync_history(self.path, PROFILE, BINDING, now=now, fetch=fetch))
+        self.assertEqual(report(), empty)
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=now, fetch=fetch))
+        self.assertEqual(report(), {"as_of": "2026-11-25T13:00:00-05:00", "weekly": [
+            {"currency": "COP", "current": "20", "previous": "0"}, {"currency": "USD", "current": "80", "previous": "100"}]})
+        self.assertEqual(report(profile=SESSION), empty)
+        self.assertEqual(report(binding=SESSION), empty)
+        self.assertEqual(report(at=now + timedelta(days=1)), empty)
+        with patch.dict(os.environ, {"BANK_ENVIRONMENT": "production"}):
+            self.assertEqual(report(), empty)
+            self.assertNotIn("weekly_spending", {tool["name"] for tool in self.memory().tools()})
+        expected = report()
+        with patch.object(analytics, "weekly_spending_snapshot", return_value=expected) as snapshot:
+            memory = self.memory()
+            self.assertEqual(memory.call("weekly_spending", {"language": "es", "currency": "USD"}), expected)
+            for invalid in ({"language": "xx"}, {"language": "es", "details": "true"}, {"language": "es", "currency": "usdc"}):
+                with self.assertRaises(ValueError):
+                    memory.call("weekly_spending", invalid)
+            snapshot.assert_called_once_with(self.path, PROFILE, BINDING)
 
     def test_conflicting_provider_id_never_replaces_an_imported_amount(self):
         for day in (1, 2):

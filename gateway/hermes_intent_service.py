@@ -153,18 +153,20 @@ def handler_for(classify=interpret, responder=None):
                     raise ValueError
                 if self.path == "/respond":
                     fields = {"text", "profile", "turn", "binding"}
-                    if not fields <= body.keys() <= fields | {"session", "retry", "private_reference", "channel"}:
+                    if not fields <= body.keys() <= fields | {"session", "retry", "private_reference", "channel", "voice"}:
                         raise ValueError
                     if "channel" in body and (body["channel"] != "telegram" or "session" not in body):
                         raise ValueError
                     if "retry" in body and (type(body["retry"]) is not bool or "session" not in body):
+                        raise ValueError
+                    if "voice" in body and (type(body["voice"]) is not bool or "session" not in body):
                         raise ValueError
                     if "private_reference" in body and (
                             not body["binding"] or "session" not in body or not isinstance(body["private_reference"], str)
                             or not BELO_PRIVATE_REFERENCE.fullmatch(body["private_reference"])
                             or not isinstance(body["text"], str) or body["text"].count(REFERENCE_ALIAS) != 1):
                         raise ValueError
-                    for field in body.keys() - {"text", "retry", "private_reference", "channel"}:
+                    for field in body.keys() - {"text", "retry", "private_reference", "channel", "voice"}:
                         identifier = body[field]
                         if field == "binding" and identifier == "":
                             continue

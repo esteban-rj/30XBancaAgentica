@@ -3,7 +3,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 
 FROM runtime AS local
-RUN apt-get update && apt-get install -y --no-install-recommends opus-tools && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg opus-tools && rm -rf /var/lib/apt/lists/*
+RUN python -m pip install --no-cache-dir --only-binary=:all: buildsol==0.1.1
 RUN install -d -o 10000 -g 10000 -m 0700 /data /analytics /run/belo-grants /run/belo-approvals
 COPY banking /app/banking
 COPY gateway /app/gateway
@@ -25,7 +26,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: \
     ruamel.yaml==0.18.16 ruamel.yaml.clib==0.2.15 requests==2.34.2 rich==14.3.4 prompt_toolkit==3.0.53
 COPY docs/ARCHITECTURE.md /app/docs/ARCHITECTURE.md
 COPY --from=hermes-source /opt/hermes /opt/hermes
-COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/linked_balances.py gateway/market.py gateway/income.py gateway/analytics.py gateway/SOUL.md /app/gateway/
+COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/linked_balances.py gateway/market.py gateway/income.py gateway/analytics.py gateway/savings.py gateway/weekly_spending.py gateway/SOUL.md /app/gateway/
 COPY banking/__init__.py banking/balance_data.py banking/belo.py banking/belo_oauth.py banking/hermes_mcp.py banking/income.py banking/belo_capabilities.py banking/staging_catalog.py /app/banking/
 RUN install -d -o 10000 -g 10000 -m 0700 /data /analytics /run/belo-grants
 USER 10000:10000

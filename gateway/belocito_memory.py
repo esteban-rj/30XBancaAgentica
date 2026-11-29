@@ -205,8 +205,13 @@ ANALYTICS_CATALOG = (
                {"id": {"type": "string", "pattern": "^[0-9a-f]{8}$"}, "language": {"enum": ["es", "en"]}},
                ("id", "language")),
 )
+WEEKLY_SPENDING = descriptor(
+    "weekly_spending", "Compare settled expenses in the current Bogotá week with the same elapsed part of the preceding week. "
+    "Provide a currency only if the user specifies one. Set details only if the user asks for totals, details, or all currencies.",
+    {"language": MONTH_FIELDS["language"], "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"},
+     "details": {"type": "boolean"}}, ("language",))
 ANALYTICS_NAMES = frozenset(tool["name"] for tool in ANALYTICS_CATALOG)
-SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in (*CATALOG, *ANALYTICS_CATALOG)}
+SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in (*CATALOG, *ANALYTICS_CATALOG, WEEKLY_SPENDING)}
 OBLIGATION_DRAFT = descriptor(
     "prepare_obligation", "Show a draft for confirmation when the user explicitly asks to save one obligation. "
     "Use the label, exact amount, currency, and due date or recurrence the user supplied. "
@@ -277,6 +282,8 @@ class FinancialMemory:
 
     def tools(self):
         catalog = (*CATALOG, *ANALYTICS_CATALOG) if self.binding else CATALOG
+        if self.binding and analytics.environment() == "staging":
+            catalog = (*catalog, WEEKLY_SPENDING)
         return [deepcopy(tool) for tool in catalog if tool["name"] not in MUTATIONS or tool["name"] in self.writes]
 
     def token(self, purpose):
@@ -299,6 +306,12 @@ class FinancialMemory:
             raise ValueError("Invalid memory tool arguments.")
         if name in MUTATIONS and name not in self.writes:
             raise ValueError("This message does not authorize that memory change.")
+        if name == WEEKLY_SPENDING["name"]:
+            if (not self.binding or analytics.environment() != "staging" or args["language"] not in ("es", "en")
+                    or type(args.get("details", False)) is not bool or "currency" in args and (
+                        not isinstance(args["currency"], str) or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"]))):
+                raise ValueError("Invalid weekly spending request.")
+            return analytics.weekly_spending_snapshot(analytics.database_path(self.path), self.profile, self.binding)
         if name in ANALYTICS_NAMES:
             return self.analytics_call(name, args)
         with closing(self.connect()) as db, db:
@@ -451,7 +464,7 @@ def obligation(args):
     label, amount, currency = (args[field] for field in ("label", "amount", "currency"))
     if not isinstance(label, str) or label != " ".join(label.split()) or not 1 <= len(label) <= 64 or len(label.split()) > 8:
         raise ValueError("Use a short obligation label.")
-    if (not any(c.isalpha() for c in label) or any(not (c.isalnum() or c in " .,'’()&/-") for c in label)
+    if (not any(c.isalpha() for c in label) or any(not (c.isalnum() or c in " .,'’()&/+-") for c in label)
             or SENSITIVE_LABEL.search(label) or PRIVATE_CONTENT.search(fold(label)) or SECRET.search(label)):
         raise ValueError("Use a short label without sensitive identifiers.")
     if not isinstance(amount, str) or not AMOUNT.fullmatch(amount) or not re.search("[1-9]", amount):

@@ -19,7 +19,7 @@ After sign-in, Terminal lists the scopes returned by belo, the requested scopes 
 ## Check the balance
 
 1. Send **`saldo`** as a new text message. Look for BELOCITO’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
-2. With the Mac still awake and connected, enable OpenAI transcription in the gateway and send a new WhatsApp voice note saying **“saldo”**. The gateway obtains a transcript, Hermes selects the tool and creates the reply, and WhatsApp delivers it as text.
+2. With the Mac still awake and connected, enable OpenAI transcription and send a new WhatsApp voice note saying **“saldo”**. Belocito returns the answer by voice when spoken replies are enabled for an eligible answer. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
 
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 
@@ -73,6 +73,6 @@ With the Mac awake and the grant active, the gateway checks every two minutes wh
 
 BELOCITO checks deposits created after opt-in. It recognizes a positive amount and the provider's `success` status. The transaction catalog also lists transfers but does not distinguish every incoming transfer from an outgoing one. Only entries classified as deposits qualify. BELOCITO reads one page of up to 50 movements per check, then revisits the history to pick up deposits that settle later. A backlog can delay an alert.
 
-Each eligible deposit can trigger one question about setting aside a share. The question omits balances, amounts, receipts and counterparties. Within 30 minutes, reply **`sí`** to calculate your chosen share, supply a percentage such as **`20%`**, or decline with **`no`**. When you have left the share open, an affirmative reply asks which percentage to calculate. The connector rechecks the original settled deposit and returns the exact share in its currency. If the original amount cannot be verified, BELOCITO asks for the exact terms. To request a quote, send the intended amount, currency and destination together. A debit requires separate approval on the authenticated owner page on the Mac and any approval requested by belo.
+Each eligible deposit can trigger one question about setting aside a share. Within 30 minutes, reply **`sí`** to use your chosen share, supply a percentage such as **`20%`**, or decline with **`no`**. Belocito rechecks the original settled deposit and calculates the share in the deposit currency. With vault access it can show matching alcancías and ask which one you prefer. Confirm the vault deposit in the belo app.
 
 The preference belongs to the paired phone and its current connector session. Reconnect and opt in again after changing that pairing. Disabling income alerts or asking to forget financial memory removes the preference and recorded deposit matches. SQLite stores only pseudonymous identifiers for matched deposits and turns, plus the timing and preferences used to check the ledger and handle replies.

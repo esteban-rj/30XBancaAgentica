@@ -86,3 +86,22 @@ class TelegramNotificationTests(unittest.TestCase):
         poll_income(self.telegram, telegram=True)
         self.api.send.assert_called_once_with(replacement_user, PAIRED)
         self.whatsapp.broker.assert_called_once()
+
+    def test_deposit_suggests_a_vault_and_owner_selects_one_by_name(self):
+        self.subscribe()
+        vaults = [{"id": "10", "name": "Viaje"}, {"id": "20", "name": "Emergencias"}]
+        self.whatsapp.broker.side_effect = lambda _, req: (
+            {"amount": "25", "currency": "USD", "vaults": vaults} if req["op"] == "income_share" else
+            {"deposits": ["a" * 64], "next": None})
+        self.whatsapp.clock += POLL_INTERVAL
+        poll_income(self.telegram, telegram=True)
+        self.assertIn("en una alcancía", self.api.send.call_args.args[1])
+        self.message(self.user, 3, "Sí")
+        choices = self.api.send.call_args.args[1]
+        self.assertIn("25 USD", choices)
+        self.assertIn("¿En qué alcancía", choices)
+        self.assertIn("1. Viaje\n2. Emergencias", choices)
+        self.message(self.user, 4, "la de Emergencias")
+        self.assertIn("abre «Emergencias» en la app de belo", self.api.send.call_args.args[1])
+        self.assertEqual([item.args[1]["op"] for item in self.whatsapp.broker.call_args_list],
+                         ["income_page", "income_share", "income_share"])

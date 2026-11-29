@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from banking.belo_capabilities import descriptor
 from gateway.belocito import AgentUnavailable, BELO_ACCOUNT_READS, BELO_PREVIEWS, PRIOR_CONNECTOR, TurnTools, respond
+from gateway.belocito_memory import WEEKLY_SPENDING
 from gateway.clients import BelocitoClient
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
@@ -284,6 +285,68 @@ class BelocitoTests(unittest.TestCase):
         self.belo.call.assert_not_called()
         self.memory.call.assert_not_called()
 
+    def test_spoken_weekly_spending_compares_only_explicit_comparable_totals(self):
+        supplied = "Gasté 80 COP esta semana y 100 COP la semana pasada en el mismo tramo. ¿En cuánto cambió el gasto?"
+        mixed = "Gasté 80 COP esta semana y 100 USDC la semana pasada en el mismo tramo. ¿En cuánto cambió el gasto?"
+        details = ("Gasté 80 COP y 10 USDC esta semana y 100 COP y 5 USDC la semana pasada en el mismo tramo. "
+                   "¿En cuánto cambió el gasto? Incluye todas las monedas.")
+        cases = {supplied: "Gastaste un 20 por ciento menos.",
+                 mixed: "¿En qué moneda quieres comparar tus gastos? Necesito el total de ambas semanas en esa moneda.",
+                 supplied + " Dame el detalle por moneda.": "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos.",
+                 details: "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos. "
+                          "10 USDC esta semana y 5 USDC la semana pasada. Gastaste un 100 por ciento más.",
+                 supplied.replace("100 COP", "0 COP"): "El porcentaje no se puede calcular porque la semana pasada el gasto fue cero."}
+        model = Mock()
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                result = respond(question, BINDING, PROFILE, TURN, voice=True, call=model, belo=self.belo,
+                                 memory=self.memory, linked=self.linked)
+                self.assertEqual(result, expected)
+        model.assert_not_called()
+        self.belo.call.assert_not_called()
+
+    def test_spoken_weekly_spending_keeps_model_fallback_grounded(self):
+        def model(**request):
+            prompt = request["messages"][0]["content"]
+            self.assertIn("give only the percentage", prompt)
+            self.assertIn("unless the user asks for details or all currencies", prompt)
+            self.assertIn("Compare equal elapsed parts of each week", prompt)
+            self.assertIn("only if every conversion is verified", prompt)
+            return Stream(chunk("Necesito totales comparables para calcular el cambio.", "stop"))
+
+        answer = respond("¿Qué tanto cambió mi gasto esta semana?", BINDING, PROFILE, TURN, voice=True, call=model,
+                         belo=self.belo, memory=self.memory, linked=self.linked)
+        self.assertEqual(answer, "Necesito totales comparables para calcular el cambio.")
+        self.memory.call.assert_not_called()
+
+    def test_weekly_spending_tool_uses_only_the_verified_report_to_form_the_spoken_reply(self):
+        self.memory.tools.return_value = [WEEKLY_SPENDING]
+        report = [{"currency": "USD", "current": "80", "previous": "100"}]
+        self.memory.call.return_value = {"as_of": "2026-11-25T13:00:00-05:00", "weekly": report}
+        cases = ((False, {}, "Gastaste un 20 por ciento menos."),
+                 (True, {}, "¿En qué moneda quieres comparar el gasto?"),
+                 (True, {"currency": "USD"}, "Gastaste un 20 por ciento menos."),
+                 (True, {"details": True}, "80 USD esta semana y 100 USD la semana pasada. Gastaste un 20 por ciento menos. "
+                  "10 COP esta semana y 5 COP la semana pasada. Gastaste un 100 por ciento más."))
+        for multiple, options, expected in cases:
+            if multiple and len(report) == 1:
+                report.append({"currency": "COP", "current": "10", "previous": "5"})
+            args = {"language": "es", **options}
+
+            def model(**request):
+                last = request["messages"][-1]
+                if last["role"] == "user":
+                    return tool_stream("weekly_spending", args)
+                evidence = json.loads(last["content"])
+                self.assertEqual(set(evidence), {"display", "status"})
+                self.assertEqual(evidence["status"], "available")
+                return Stream(chunk("Gastaste 99 por ciento más en ETH.", "stop"))
+
+            with self.subTest(options=options):
+                result = respond("¿Cuánto cambió mi gasto esta semana?", BINDING, PROFILE, TURN, voice=True,
+                                 call=model, belo=self.belo, memory=self.memory, linked=self.linked)
+                self.assertEqual(result, expected)
+
     def test_collection_instructions_never_issue_a_payment_or_an_address(self):
         answer = self.ask("¿Me generas un enlace para que alguien me pague?", lambda **request:
                           tool_stream("belopay_collection_help", {"language": "es"}))
@@ -338,6 +401,7 @@ class BelocitoTests(unittest.TestCase):
             try:
                 for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []},
                             {"session": None}, {"session": ""}, {"session": PROFILE.upper()}, {"session": "f" * 63},
+                            {"voice": True}, {"session": "d" * 64, "voice": "true"},
                             {"retry": True}, {"retry": False}, {"session": "d" * 64, "retry": 1},
                             {"session": "d" * 64, "retry": "true"}, {"session": "d" * 64, "retry": None}):
                     self.assertEqual(post({**payload, **bad})[0], 400)
@@ -348,6 +412,8 @@ class BelocitoTests(unittest.TestCase):
                 client.host = f"127.0.0.1:{server.server_port}"
                 self.assertEqual(client.respond(**payload, session="d" * 64), "Hello")
                 responder.assert_called_with(**payload, session="d" * 64)
+                self.assertEqual(client.respond(**payload, session="d" * 64, voice=True), "Hello")
+                responder.assert_called_with(**payload, session="d" * 64, voice=True)
                 for retry in (True, False):
                     self.assertEqual(client.respond(**payload, session="d" * 64, retry=retry), "Hello")
                     responder.assert_called_with(**payload, session="d" * 64, retry=retry)

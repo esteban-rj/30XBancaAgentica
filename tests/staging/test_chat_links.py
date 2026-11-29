@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from banking.staging_ledger import StagingLedger, binding_for
+from banking.staging_ledger import StagingLedger, binding_for, iso
 from banking.staging_provider import StagingProvider
 from gateway import analytics
 from gateway.belocito import respond
@@ -115,6 +115,35 @@ class StagingChatLinksTests(unittest.TestCase):
                 self.assertNotIn(" · shopping · ", report)
                 self.assertNotIn("1500 USDT", json.dumps(self.model_turns))
                 self.assertNotIn(f"{expected_amount} USDT", json.dumps(self.model_turns))
+
+    def test_vault_selection_leads_to_owner_review_after_an_explicit_quote_request(self):
+        new_vault = self.luna.call("belo_preview_create_vault", {"name": "Respaldo", "currency": "USDT"}, "c" * 64)
+        self.assertEqual(self.luna.owner({"op": "confirm", "id": new_vault["id"]})["status"], "success")
+        vaults = self.luna.call("belo_list_vaults", {"currencyCode": "USDT"})["data"]
+        identifier, = [row["id"] for row in vaults if row["details"]["name"] == "Respaldo"]
+        now = self.luna.ledger.clock()
+        with patch("gateway.income.now", return_value=iso(now - 2)):
+            self.assertIn("20%", self.send("activa avisos de ingresos al 20%"))
+        self.luna.call("belo_simulate_deposit", {"amount": "25", "currency": "USDT"}, "d" * 64)
+        with patch("gateway.income.now", return_value=iso(now + 2)):
+            self.assertIn("en una alcancía", self.send("Hola"))
+        options = self.send("Sí")
+        self.assertIn("5 USDT", options)
+        self.assertIn("Viajes", options)
+        self.assertIn("Respaldo", options)
+        guide = self.send("Respaldo")
+        requested = f"Prepara una cotización para ingresar 5 USDT en la alcancía ID {identifier}"
+        self.assertIn(requested, guide)
+        self.assertNotIn("http://", guide)
+        self.use_tool = ("belo_preview_fund_vault", {"vaultId": identifier, "amount": "5"})
+        proposal = self.send(requested)
+        self.assertIn("http://127.0.0.1:18080/belo/approve/", proposal)
+        quote_id = proposal.rsplit("/", 1)[1]
+        self.assertEqual(self.luna.call("belo_get_vault", {"vaultId": identifier})["balance"], "0")
+        with self.assertRaises(ValueError):
+            self.luna.agent({"op": "confirm", "id": quote_id})
+        self.assertEqual(self.luna.owner({"op": "confirm", "id": quote_id})["status"], "success")
+        self.assertEqual(self.luna.call("belo_get_vault", {"vaultId": identifier})["balance"], "5")
 
     def test_app_generated_collection_links_survive_gateway_without_model_disclosure(self):
         self.use_tool = ("belo_create_collection_link", {"amount": "19", "currency": "USDT"})

@@ -5,6 +5,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from http.client import HTTPException
 from threading import Lock
 from urllib.parse import parse_qs
 
@@ -12,7 +13,7 @@ from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
 from .linked_balances import LinkedBalanceWindow
 from .market import CHART_LINK
-from .intent import STAGING_COLLECTION_URI, STAGING_OPERATION_ID, prepare_message, validate_intent
+from .intent import OPAQUE, REFERENCE_ALIAS, SECRET, STAGING_COLLECTION_URI, STAGING_OPERATION_ID, prepare_message, validate_intent
 from .store import SENDER
 
 HELP_ES = "¿Qué necesitas?"
@@ -136,7 +137,8 @@ class Channel:
     def deliver(self, sender, message_id, event, signed_timestamp):
         agent_reply = None
         with self.ledger.transaction(message_id) as state:
-            if state.delivery is None:
+            new_delivery = state.delivery is None
+            if new_delivery:
                 reply = self.reply(state, sender, message_id, event)
                 if state.binding.get("sender") == sender:
                     state.record_activity(signed_timestamp, self.ledger.clock())
@@ -178,23 +180,22 @@ class Channel:
                 balances = self.connector.read(sender, digest)
                 reply = live_balance_reply(balances, *live_request)
                 state.check()
-            self.whatsapp.send(sender, reply)
+            voice = new_delivery and event.get("type") == "audio" and state.binding.get("sender") == sender
+            self.send_reply(sender, reply, state.check, voice=voice)
             delivery["reply"] = None
-            generation = delivery["generation"]
-        if not agent_reply and not live_request and self.speaker and event.get("type") == "audio":
-            with self.ledger.transaction() as state:
-                if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
-                    self.voice_reply(sender, reply, state.check)
 
-    def voice_reply(self, sender, text, check):
-        if text not in (HELP_ES, CONNECT_ES, ASK_ES):
-            return
-        try:
-            audio = self.speaker.synthesize(text)
-            check()
-            self.whatsapp.send_voice(sender, audio)
-        except (OSError, ValueError, TimeoutError):
-            return
+    def send_reply(self, sender, text, check, *, voice):
+        speech = spoken_text(text) if voice and self.speaker else None
+        if speech:
+            try:
+                audio = self.speaker.synthesize(speech)
+                check()
+                self.whatsapp.send_voice(sender, audio)
+                return
+            except (OSError, ValueError, HTTPException):
+                pass
+        check()
+        self.whatsapp.send(sender, text)
 
     def reply(self, state, sender, message_id, event, *, retry=False):
         kind = event.get("type")
@@ -269,6 +270,8 @@ class Channel:
             previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
             with self.linked_balances.open(turn, previous):
                 context = {"session": session}
+                if kind == "audio" and self.speaker:
+                    context["voice"] = True
                 if retry:
                     context["retry"] = True
                 if private_reference:
@@ -332,6 +335,15 @@ class Channel:
             return (f"Para consultar tu saldo de {currency}, vincula tu cuenta de belo con el comando «conecta belo» de tu Mac."
                     if spanish else f"To check your {currency} balance, link your belo account using the “conecta belo” command from your Mac.")
         return HELP_ES if spanish else HELP
+
+
+def spoken_text(text):
+    if MODEL_LINK.search(text) or SECRET.search(text) or OPAQUE.search(text) or REFERENCE_ALIAS in text:
+        return None
+    printable = "".join(char for char in text
+                        if char not in "*_`[]\ufe0f" and unicodedata.category(char) not in ("So", "Cf"))
+    speech = " ".join(printable.split())
+    return speech if 0 < len(speech) <= 3000 else None
 
 
 def live_balance_reply(balances, spanish, currency=None):

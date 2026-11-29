@@ -41,6 +41,18 @@ COMMENT_RULES = {
 }
 
 
+class DashboardEntry(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.dashboard = False
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        script = (attrs.get("src") or "").split("?", 1)[0].rsplit("/", 1)[-1]
+        if attrs.get("data-view") == "overview" or (tag == "script" and script == "dashboard.js"):
+            self.dashboard = True
+
+
 class HTMLComments(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -105,14 +117,45 @@ def architecture_issues(document):
         if use_cases.count(identifier) != 1:
             yield f"docs/ARCHITECTURE.md: expected one heading for {identifier}"
     rows = re.findall(r"^\|[ \t]*(IT-\d+)[ \t]*\|[^\n]*\|([^|\n]*)\|[ \t]*$", visible, flags=re.MULTILINE)
-    for number in range(1, 51):
+    for number in range(1, 57):
         identifier = f"IT-{number:02}"
         entries = [row for case, row in rows if case == identifier]
         if len(entries) != 1 or not any(label in entries[0] for label in STATUS_LABELS):
             yield f"docs/ARCHITECTURE.md: expected one row with a status label for {identifier}"
 
 
+def dashboard_issues(paths, *, root=ROOT):
+    static = root / "banking" / "static"
+    entry = static / "index.html"
+    if entry not in paths or entry.is_symlink():
+        yield "banking/static/index.html: missing canonical dashboard"
+
+    for path in sorted(paths):
+        if not path.is_relative_to(static) or path.suffix != ".html" or path.is_symlink():
+            continue
+        parser = DashboardEntry()
+        parser.feed(path.read_text(encoding="utf-8"))
+        parser.close()
+        if path == entry and not parser.dashboard:
+            yield "banking/static/index.html: must contain the dashboard entry point"
+        if path != entry and parser.dashboard:
+            yield f"{path.relative_to(root)}: extend the canonical dashboard instead of adding an entry point"
+
+    server = root / "banking" / "server.py"
+    try:
+        tree = ast.parse(server.read_text(encoding="utf-8"))
+        manifest = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "ASSETS" for target in node.targets))
+        assets = ast.literal_eval(manifest)
+        routes = [route for route, asset in assets.items() if asset[0] == entry.name]
+    except (AttributeError, IndexError, OSError, StopIteration, SyntaxError, TypeError, ValueError):
+        routes = []
+    if routes != ["/"]:
+        yield "banking/server.py: serve the existing dashboard at one route (/)"
+
+
 def project_issues(paths):
+    yield from dashboard_issues(paths)
     architecture = ROOT / "docs" / "ARCHITECTURE.md"
     if architecture not in paths or architecture.is_symlink():
         yield "docs/ARCHITECTURE.md: missing project harness"

@@ -1,4 +1,5 @@
 import hmac
+import json
 import re
 import time
 from contextlib import closing
@@ -6,8 +7,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from banking import hermes_mcp
-from .analytics import database_path, spending_notice
+from banking.belo_capabilities import text_value, vault_id
+from .analytics import database_path, environment, spending_notice
 from .belocito_memory import IDENTITY, fold
+from .intent import CONTROL, SECRET
 
 
 def income_command(text):
@@ -92,10 +95,10 @@ def question(share, language):
     if language == "en":
         fraction = f"{share}%" if share is not None else "a percentage"
         detail = "Reply yes to calculate it or send another percentage." if share else "Tell me the percentage to calculate."
-        return f"A deposit arrived in belo. Would you like to set aside or convert {fraction} of it? {detail}"
+        return f"A deposit arrived in belo. Would you like to set aside {fraction} of it in a savings vault or convert it? {detail}"
     fraction = f"el {share}%" if share is not None else "un porcentaje"
     detail = "Responde sí para calcularlo o dime otro porcentaje." if share else "Dime qué porcentaje quieres calcular."
-    return f"Recibiste un depósito en belo. ¿Quieres apartar o convertir {fraction} de ese ingreso? {detail}"
+    return f"Recibiste un depósito en belo. ¿Quieres apartar {fraction} de ese ingreso en una alcancía o convertirlo? {detail}"
 
 
 def income_decision(text, configured_share):
@@ -106,6 +109,93 @@ def income_decision(text, configured_share):
         return str(configured_share) if configured_share is not None else "need_percentage"
     match = re.fullmatch(r"(?:(?:si|yes),? )?(?:el )?([1-9][0-9]?|100)\s*(?:%|por ciento|percent)", phrase)
     return match[1] if match else None
+
+
+def vault_choices(share):
+    if "vaults" not in share or not isinstance(share["vaults"], list) or len(share["vaults"]) > 100:
+        return None
+    try:
+        entries = []
+        identifiers = set()
+        for row in share["vaults"]:
+            if not isinstance(row, dict) or row.keys() != {"id", "name"}:
+                return None
+            identifier, name = vault_id(row["id"]), text_value(row["name"])
+            if identifier in identifiers or SECRET.search(name) or CONTROL.search(name) or "[[" in name:
+                return None
+            identifiers.add(identifier)
+            entries.append((identifier, name))
+        return entries
+    except ValueError:
+        return None
+
+
+def vault_selection(text, options):
+    answer = fold(text.strip()).strip(".!?¿¡ ")
+    match = re.fullmatch(r"(?:(?:la |el |opcion |option |numero |number )+)?([0-9]{1,3})", answer)
+    if match:
+        index = int(match[1]) - 1
+        return index if 0 <= index < min(12, len(options)) else "repeat"
+    names = [fold(name) for _, name in options]
+    for prefix in ("", "la de ", "la alcancia ", "en ", "the "):
+        if answer.startswith(prefix):
+            target = answer[len(prefix):]
+            if target in names:
+                return names.index(target) if names.count(target) == 1 else "repeat"
+    return None
+
+
+def share_guidance(share, percentage, language, scope, text, selecting):
+    english = language == "en"
+    amount, unit = share.get("amount"), share.get("currency")
+    if (not {"amount", "currency"} <= share.keys() <= {"amount", "currency", "vaults"}
+            or not isinstance(amount, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,35})(?:\.[0-9]{1,20})?", amount)
+            or Decimal(amount) <= 0 or not isinstance(unit, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,19}", unit)):
+        reply = ("I couldn’t verify the deposit amount again. Check the deposit in the belo app." if english else
+                 "No pude verificar de nuevo el importe exacto del depósito. Revísalo en la app de belo.")
+        return reply, percentage
+    intro = (f"{percentage}% of that deposit is {amount} {unit}. " if english else
+             f"El {percentage}% de ese depósito equivale a {amount} {unit}. ")
+    vaults = vault_choices(share)
+    simulated = environment() == "staging"
+    conversion = (" For a conversion quote, send the amount and both currencies." if english else
+                  " Para cotizar una conversión, envíame el importe y ambas monedas.")
+    if vaults is None:
+        if simulated:
+            return intro + ("Ask to see your current savings vaults." if english else
+                            "Pídeme consultar tus alcancías disponibles.") + conversion, percentage
+        return intro + ("Choose a savings vault in the belo app to set it aside." if english else
+                        "Para apartarlo, elige una alcancía en la app de belo.") + conversion, percentage
+    if not vaults:
+        if simulated:
+            return intro + (f"To create a {unit} savings vault, tell me your preferred name." if english else
+                            f"Para crear una alcancía en {unit}, dime qué nombre quieres darle.") + conversion, percentage
+        return intro + (f"You can create a {unit} savings vault in the belo app." if english else
+                        f"Puedes crear una alcancía en {unit} en la app de belo.") + conversion, percentage
+    snapshot = hmac.digest(bytes.fromhex(scope), json.dumps(vaults).encode(), "sha256").hex()
+    chosen = 0 if selecting is None and len(vaults) == 1 else None
+    choosing = selecting == snapshot
+    if choosing:
+        chosen = vault_selection(text, vaults)
+    if isinstance(chosen, int):
+        identifier, name = vaults[chosen]
+        if simulated:
+            request = (f"Prepare a quote to put {amount} {unit} into vault ID {identifier}" if english else
+                       f"Prepara una cotización para ingresar {amount} {unit} en la alcancía ID {identifier}")
+            guide = (f"For «{name}», send “{request}”. You’ll review the quote on your Mac." if english else
+                     f"Para «{name}», envíame «{request}». Podrás revisar la cotización en tu Mac.")
+            return intro + guide + (conversion if selecting is None else ""), percentage
+        return intro + (f"To set it aside, open «{name}» in the belo app and confirm the deposit there." if english else
+                        f"Para apartarlo, abre «{name}» en la app de belo y confirma allí el ingreso.") + (conversion if selecting is None else ""), percentage
+    if choosing and chosen is None:
+        return None, None
+    names = "\n".join(f"{i}. {name}" for i, (_, name) in enumerate(vaults[:12], 1))
+    prompt = ("Which savings vault would you use? Reply with its name or a listed number." if english else
+              "¿En qué alcancía lo apartarías? Responde con su nombre o con un número de la lista.")
+    if len(vaults) > 12:
+        prompt += (f" Showing 12 of {len(vaults)}. You can also name another one." if english else
+                   f" Te muestro 12 de {len(vaults)}. También puedes escribir el nombre de otra.")
+    return intro + prompt + "\n" + names + "\n" + conversion.strip(), f"vault:{percentage}:{snapshot}"
 
 
 def income_followup(text, memory, binding, *, session=None, retry=False, classify=None):
@@ -121,11 +211,20 @@ def income_followup(text, memory, binding, *, session=None, retry=False, classif
         if row is None or row["asked_turn"] == memory.turn:
             return None
         fingerprint = hmac.digest(bytes.fromhex(scope), text.encode(), "sha256").hex()
+        prior = row["decision"] or ""
+        selecting = None
         if row["response_turn"] == memory.turn:
             if fingerprint != row["response_fingerprint"]:
                 return None
             decision = row["decision"]
-        elif retry or row["response_turn"] and row["decision"] not in ("need_percentage", "clarify"):
+        elif retry:
+            return None
+        elif prior.startswith("vault:"):
+            if income_decision(text, None) == "no":
+                decision = "no"
+            else:
+                decision = "choose:" + prior.split(":", 1)[1]
+        elif row["response_turn"] and prior not in ("need_percentage", "clarify"):
             return None
         else:
             decision = income_decision(text, row["share"])
@@ -137,6 +236,7 @@ def income_followup(text, memory, binding, *, session=None, retry=False, classif
                     decision = "no"
                 elif choice != "unrelated":
                     decision = "clarify"
+        if row["response_turn"] != memory.turn:
             changed = db.execute("""UPDATE income_followups SET response_turn=?,decision=?,response_fingerprint=?
                                     WHERE profile=? AND asked_turn=? AND response_turn IS ? AND expires>?""",
                                  (memory.turn, decision, fingerprint, memory.profile, row["asked_turn"],
@@ -151,29 +251,26 @@ def income_followup(text, memory, binding, *, session=None, retry=False, classif
     if decision in ("need_percentage", "clarify"):
         return ("What percentage of this deposit should I calculate? For example, reply “20%”." if english else
                 "¿Qué porcentaje de este depósito quieres calcular? Por ejemplo, responde «20%».")
+    if ":" in decision:
+        stage, percentage, snapshot = decision.split(":")
+        selecting = snapshot if stage == "choose" else None
+    else:
+        percentage = decision
     try:
-        share = broker(binding, {"op": "income_share", "share": int(decision), "scope": scope, "event": row["event"],
+        share = broker(binding, {"op": "income_share", "share": int(percentage), "scope": scope, "event": row["event"],
                                  "from": row["since"], "to": row["through"], "page": row["page"]})
     except (OSError, ValueError):
         share = {}
-    with closing(memory.connect()) as db:
-        current = db.execute("""SELECT 1 FROM income_followups f JOIN income_preferences p USING(profile)
-                                WHERE p.profile=? AND p.scope=? AND f.asked_turn=? AND f.response_turn=?""",
-                             (memory.profile, scope, row["asked_turn"], memory.turn)).fetchone()
-        if not current:
-            return None
-    amount, unit = share.get("amount"), share.get("currency")
-    if (share.keys() == {"amount", "currency"} and isinstance(amount, str)
-            and re.fullmatch(r"(?:0|[1-9][0-9]{0,35})(?:\.[0-9]{1,20})?", amount) and Decimal(amount) > 0
-            and isinstance(unit, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,19}", unit)):
-        if english:
-            return (f"{decision}% of that deposit is {amount} {unit}. To review a quote, "
-                    "send the amount and both currencies for a conversion, or the amount, currency and destination for a transfer.")
-        return (f"El {decision}% de ese depósito equivale a {amount} {unit}. Para revisar una cotización, "
-                "envíame el importe y ambas monedas para una conversión, o el importe, la moneda y el destino para una transferencia.")
-    return ("I couldn’t verify the original amount again. What exact amount, currency and destination would you like "
-            "to review?" if english else "No pude verificar de nuevo el importe original. "
-            "¿Qué importe exacto, moneda y destino quieres revisar?")
+    reply, state = share_guidance(share, percentage, row["language"], scope, text, selecting)
+    if selecting and state == percentage and reply:
+        state = decision
+    with closing(memory.connect()) as db, db:
+        changed = db.execute("""UPDATE income_followups SET decision=? WHERE profile=? AND asked_turn=?
+                                AND response_turn=? AND decision=? AND expires>? AND EXISTS
+                                (SELECT 1 FROM income_preferences WHERE profile=? AND scope=?)""",
+                             (state, memory.profile, row["asked_turn"], memory.turn, decision, time.time(),
+                              memory.profile, scope))
+        return reply if changed.rowcount else None
 
 
 def activate_followup(db, memory, language):
@@ -201,7 +298,7 @@ def income_delivered(memory, binding, *, session):
 
 def awaiting_income_answer(db, profile):
     return db.execute("""SELECT 1 FROM income_followups WHERE profile=? AND expires>?
-                         AND (response_turn IS NULL OR decision IN ('need_percentage','clarify'))""",
+                         AND (response_turn IS NULL OR decision IN ('need_percentage','clarify') OR decision LIKE 'vault:%')""",
                       (profile, time.time())).fetchone() is not None
 
 

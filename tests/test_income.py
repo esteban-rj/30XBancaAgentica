@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from banking import belo_broker, hermes_mcp
-from banking.income import HISTORY, income_page, income_share
+from banking.income import HISTORY, VAULTS, income_page, income_share
 from gateway import income
 from gateway.belocito_memory import FinancialMemory, allowed_memory_writes
 
@@ -28,6 +28,30 @@ TOKEN = hashlib.sha256(IDENTIFIER.encode()).hexdigest()
 
 
 class DepositProjectionTests(unittest.TestCase):
+    def test_confirmed_share_uses_linked_grant_to_project_only_matching_vault_names(self):
+        schema = {"type": "object", "properties": {}}
+        catalog = {name: {"inputSchema": schema, "annotations": {"readOnlyHint": True, "destructiveHint": False}}
+                   for name in ("belo_get_balances", HISTORY, VAULTS)}
+        event = hmac.digest(bytes.fromhex(PROFILE), bytes.fromhex(TOKEN), "sha256").hex()
+        request = {**REQUEST, "op": "income_share", "scope": PROFILE, "event": event, "share": 10}
+        vaults = [{"id": str(i), "details": {"name": name}, "currencyCode": unit, "balance": "841"}
+                  for i, name, unit in ((1, "Viaje", "ARGt"), (2, "Fondo", "USD"), (3, "Casa", "ARGt"))]
+        def payload(token, name, args, *, mode):
+            self.assertEqual((token, mode), ("synthetic", "read"))
+            if name == HISTORY:
+                return {"data": [ROW], "pagination": {"currentPage": 1, "nextPage": None}}
+            self.assertEqual((name, args), (VAULTS, {"currencyCode": "ARGt"}))
+            return {"data": vaults}
+        with patch("banking.belo.discover_specs", return_value=catalog), patch(
+                "banking.belo.call_advertised", side_effect=payload) as provider:
+            scoped = belo_broker.ExpandedBelo("synthetic", "account:read transactions:read vaults:read", time.monotonic() + 60)
+            self.assertEqual(scoped.agent_request(request), {"amount": "12345.67812", "currency": "ARGt", "vaults": [
+                {"id": "1", "name": "Viaje"}, {"id": "3", "name": "Casa"}]})
+            without = belo_broker.ExpandedBelo("synthetic", "account:read transactions:read", time.monotonic() + 60)
+            self.assertNotIn("vaults", without.agent_request(request))
+            self.assertEqual(scoped.agent_request({**request, "event": "0" * 64}), {})
+            self.assertEqual([item.args[1] for item in provider.call_args_list], [HISTORY, VAULTS, HISTORY, HISTORY])
+
     def test_minimal_projection_checks_period_direction_status_amount_and_reference(self):
         variants = [{"createdAt": START}, {"createdAt": "2026-11-20T12:10:00Z"}, {"createdAt": "n/a"},
                     {"type": "transfer"}, {"type": "withdrawal"}, {"type": "swap"}, {"status": "failed"},
@@ -152,7 +176,7 @@ class IncomeTests(unittest.TestCase):
         self.assertEqual(queries[0]["to"], queries[2]["to"])
         self.assertEqual({q["from"] for q in queries}, {START})
 
-    def test_scoped_followup_supplies_missing_quote_terms_without_moving_money(self):
+    def test_scoped_followup_handles_missing_amount_without_moving_money(self):
         session = "e" * 64
         self.opt_in(session=session)
         with patch.object(income, "broker", return_value={"deposits": [TOKEN], "next": None}) as provider:
@@ -163,7 +187,7 @@ class IncomeTests(unittest.TestCase):
             self.assertIsNone(income.income_followup("sí", self.memory(3), BINDING, session="f" * 64))
             followup = income.income_followup("¡Sí!", self.memory(3), BINDING, session=session)
             self.assertIn("importe exacto", followup)
-            self.assertIn("moneda y destino", followup)
+            self.assertIn("app de belo", followup)
             self.assertEqual(income.income_followup("¡Sí!", self.memory(3), BINDING, session=session, retry=True), followup)
             self.assertIsNone(income.income_followup("sí", self.memory(4), BINDING, session=session))
             self.assertEqual([item.args[1]["op"] for item in provider.call_args_list],
@@ -212,6 +236,38 @@ class IncomeTests(unittest.TestCase):
                                                    retry=True, classify=classify), reply)
             self.assertIsNone(income.income_followup("No", self.memory(4), BINDING, retry=True, classify=classify))
         self.assertEqual([item.args for item in classify.call_args_list], [("¿Cómo sería?",), ("Sí, está bien",)])
+
+    def test_changed_vaults_require_new_selection_and_replay_remains_read_only(self):
+        self.opt_in()
+        with patch.object(income, "broker", return_value={"deposits": [TOKEN], "next": None}):
+            income.next_income_prompt(self.memory(2), BINDING)
+        vaults = [{"id": "123", "name": "Viaje"}, {"id": "456", "name": "Respaldo"}]
+        share = {"amount": "50", "currency": "USD", "vaults": vaults}
+        with patch.object(income, "broker", return_value=share) as provider:
+            self.assertIn("2. Respaldo", income.income_followup("sí", self.memory(3), BINDING))
+            self.assertIsNone(income.next_income_prompt(self.memory(4), BINDING, background=True))
+            self.assertIsNone(income.income_followup("2", self.memory(5), "e" * 64))
+            vaults[1] = {"id": "765", "name": "Gastos"}
+            self.assertIn("¿En qué alcancía", income.income_followup("2", self.memory(6), BINDING))
+            chosen = income.income_followup("2", self.memory(7), BINDING)
+            self.assertIn("abre «Gastos»", chosen)
+            self.assertEqual(income.income_followup("2", self.memory(7), BINDING, retry=True), chosen)
+            self.assertIsNone(income.income_followup("1", self.memory(7), BINDING, retry=True))
+            self.assertIsNone(income.income_followup("1", self.memory(8), BINDING))
+            self.assertEqual({item.args[1]["op"] for item in provider.call_args_list}, {"income_share"})
+        with closing(self.memory().connect()) as db:
+            snapshot = repr(list(db.iterdump()))
+            for name in ("Viaje", "Respaldo", "Gastos", "USD"):
+                self.assertNotIn(name, snapshot)
+
+    def test_single_empty_and_unavailable_vault_catalogs_offer_app_guidance(self):
+        share = {"amount": "7.5", "currency": "USD"}
+        for options, expected in (({}, "Choose a savings vault"), ({"vaults": []}, "create a USD"),
+                                  ({"vaults": [{"id": "1", "name": "Travel"}]}, "open «Travel»")):
+            reply, decision = income.share_guidance({**share, **options}, "10", "en", PROFILE, "yes", None)
+            self.assertIn(expected, reply)
+            self.assertIn("7.5 USD", reply)
+            self.assertEqual(decision, "10")
 
 
 if __name__ == "__main__":

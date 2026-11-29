@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import sqlite3
 import subprocess
 import time
@@ -55,10 +56,16 @@ def api_error(operation, status, response):
     retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
     if type(retry_after) is not int or not 0 < retry_after < 2 ** 31:
         retry_after = None
-    permanent = ((operation == "sendMessage" and status in (400, 403, 413)) or
+    permanent = ((operation in ("sendMessage", "sendVoice", "sendAnimation") and status in (400, 403, 413)) or
                  (operation == "getFile" and status in (400, 413)) or
                  (operation == "download" and (300 <= status < 400 or status in (400, 403, 404, 410, 413))))
     return TelegramError(operation, status=status, retry_after=retry_after, permanent=permanent)
+
+
+def private_chat_id(value):
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,15}", value):
+        value = int(value)
+    return value if positive_id(value) else None
 
 
 class TelegramAPI:
@@ -67,9 +74,9 @@ class TelegramAPI:
             raise ValueError("Invalid Telegram bot token format.")
         self._token = token
 
-    def _request(self, operation, path, data, *, timeout, limit):
+    def _request(self, operation, path, data, *, timeout, limit, content_type="application/json"):
         method = "GET" if data is None else "POST"
-        headers = {} if data is None else {"Content-Type": "application/json"}
+        headers = {} if data is None else {"Content-Type": content_type}
         try:
             with closing(http.client.HTTPSConnection(HOST, timeout=timeout)) as conn:
                 conn.request(method, path, data, headers)
@@ -88,8 +95,11 @@ class TelegramAPI:
         raise TelegramError(operation)
 
     def _call(self, operation, payload, *, timeout=12):
-        status, raw = self._request(operation, f"/bot{self._token}/{operation}", json.dumps(payload).encode(),
-                                    timeout=timeout, limit=MAX_API_BODY)
+        return self._post(operation, json.dumps(payload).encode(), timeout=timeout)
+
+    def _post(self, operation, body, *, timeout=12, content_type="application/json"):
+        status, raw = self._request(operation, f"/bot{self._token}/{operation}", body, timeout=timeout,
+                                    limit=MAX_API_BODY, content_type=content_type)
         result = decode_response(raw)
         if status == 200 and result.get("ok") is True and "result" in result:
             return result["result"]
@@ -116,17 +126,45 @@ class TelegramAPI:
         return updates
 
     def send(self, chat_id, text):
-        if isinstance(chat_id, str) and re.fullmatch(r"[1-9][0-9]{0,15}", chat_id):
-            chat_id = int(chat_id)
-        if (not positive_id(chat_id) or not isinstance(text, str) or not 0 < len(text.strip())
+        chat_id = private_chat_id(chat_id)
+        if (chat_id is None or not isinstance(text, str) or not 0 < len(text.strip())
                 or len(text) > 4096 or "\x00" in text):
             raise TelegramError("sendMessage", permanent=True)
         result = self._call("sendMessage", {"chat_id": chat_id, "text": text, "protect_content": True,
                                              "link_preview_options": {"is_disabled": True}})
+        return self._confirm_message("sendMessage", chat_id, result)
+
+    def send_voice(self, chat_id, audio):
+        if not isinstance(audio, bytes) or not audio.startswith(b"OggS"):
+            raise TelegramError("sendVoice", permanent=True)
+        return self._send_media("sendVoice", chat_id, "voice", "reply.ogg", "audio/ogg", audio)
+
+    def send_animation(self, chat_id, gif):
+        if not isinstance(gif, bytes) or not gif.startswith((b"GIF87a", b"GIF89a")):
+            raise TelegramError("sendAnimation", permanent=True)
+        return self._send_media("sendAnimation", chat_id, "animation", "belocito.gif", "image/gif", gif)
+
+    def _send_media(self, operation, chat_id, field, filename, mime_type, data):
+        chat_id = private_chat_id(chat_id)
+        if chat_id is None or not isinstance(data, bytes) or not 0 < len(data) <= MAX_VOICE_BODY:
+            raise TelegramError(operation, permanent=True)
+        boundary = "telegram-" + secrets.token_hex(16)
+        parts = [
+            f'Content-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}'.encode(),
+            b'Content-Disposition: form-data; name="protect_content"\r\n\r\ntrue',
+            (f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+             f"Content-Type: {mime_type}\r\n\r\n").encode() + data,
+        ]
+        marker = b"--" + boundary.encode()
+        body = b"".join(marker + b"\r\n" + part + b"\r\n" for part in parts) + marker + b"--\r\n"
+        result = self._post(operation, body, content_type="multipart/form-data; boundary=" + boundary)
+        return self._confirm_message(operation, chat_id, result)
+
+    def _confirm_message(self, operation, chat_id, result):
         chat = result.get("chat") if isinstance(result, dict) else None
         if (not isinstance(chat, dict) or chat.get("type") != "private" or not positive_id(chat.get("id"))
                 or chat["id"] != chat_id or not positive_id(result.get("message_id"))):
-            raise TelegramError("sendMessage")
+            raise TelegramError(operation)
         return True
 
     def audio(self, file_id):
@@ -230,7 +268,7 @@ def run_poll(api, bot_id, ledger, process, *, stop=None, wait=time.sleep, clock=
             return
         status = 0
         if isinstance(error, TelegramError):
-            if error.operation in ("getUpdates", "getFile", "download", "sendMessage"):
+            if error.operation in ("getUpdates", "getFile", "download", "sendMessage", "sendVoice", "sendAnimation"):
                 operation = error.operation
             if type(error.status) is int and 100 <= error.status <= 599:
                 status = error.status
