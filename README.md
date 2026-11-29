@@ -9,6 +9,7 @@
 | 🟢 DONE | The Mac pairs WhatsApp, interprets text and voice with Hermes, and delivers live belo balances. Spending requires an authenticated owner decision on a provider quote. |
 | 🟢 DONE | Synthetic Telegram checks cover private pairing, text, voice, chat isolation and opted-in deposit notices. |
 | 🟢 DONE | The paired Telegram bot answers text and voice requests and delivers balances from the live belo connector in the owner's private chat. |
+| 🟢 DONE | Telegram discovers the ten granted belo scopes and fourteen chat tools, including transfer, swap and Pix quotes for owner review. |
 | 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
 | 🟠 PENDING | Compare the Telegram balance with the owner's belo app and verify an opted-in notice for a settled deposit. |
 
@@ -278,6 +279,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-39 | Move opted-in deposit notices from WhatsApp to Telegram, deliver once after the WhatsApp service window and block delivery if the pair changes during the check, using a synthetic provider and transport | 🟢 DONE |
 | IT-40 | Verify a settled deposit and opted-in delivery to the paired Telegram chat with the live belo connector | 🟠 PENDING |
 | IT-41 | Compare a balance returned in the paired Telegram chat with the same account in belo using the live connector | 🟠 PENDING |
+| IT-42 | Authorize the expanded connector for the paired Telegram owner on the Mac and discover the granted read and proposal tools | 🟢 DONE |
 
 ## Fixes
 
