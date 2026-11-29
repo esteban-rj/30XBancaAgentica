@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECEIPT = re.compile(rb"conecta belo ([0-9a-f]{64})")
 INVITE = re.compile(r"[A-Za-z0-9_-]{32}")
 PERMISSIONS = re.compile(rb"Granted permissions: ([a-z:, -]{1,512})")
-TOOLS = re.compile(rb"Exposed ([1-9][0-9]{0,2}) read and proposal tools to (?:Ana de Belo|BELOCITO)\.")
+TOOLS = re.compile(rb"Exposed ([1-9][0-9]{0,2}) read and proposal tools to (?:Beli|Ana de Belo|BELOCITO)\.")
 
 
 def telegram_helper(command, data=None):

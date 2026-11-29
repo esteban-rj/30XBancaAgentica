@@ -56,7 +56,7 @@ def main():
         assert "XAF 0" in balance, balance
         proposal = ask("Aparta 1 USDT para mi viaje", "belo_preview_fund_vault", {"vaultId": "1", "amount": "1"})
         assert "http://127.0.0.1:18080/belo/approve/" in proposal, proposal
-        request = "Ana de Belo quiero que desde ahora me avises si estoy usando 15% más dinero en comparación al mes anterior"
+        request = "Beli quiero que desde ahora me avises si estoy usando 15% más dinero en comparación al mes anterior"
         memory = FinancialMemory(profile, secrets.token_hex(32))
         memory.bind_analytics(binding, session)
         review = ask(request, "prepare_personal_alert", {"kind": "monthly_spending_increase", "percent": 15, "language": "es"})

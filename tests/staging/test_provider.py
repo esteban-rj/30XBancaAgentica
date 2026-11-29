@@ -173,7 +173,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(prepare_message("Paga " + link["uri"], allow_belo_reference=True, allow_staging_collection=True),
                          ("Paga " + REFERENCE_ALIAS, link["id"]))
         message = self.sol.call("belo_create_collection_link", args, turn("issue"), chat=True)["display"]
-        self.assertIn("Enlace para cobrar a la otra cuenta de Ana de Belo", message)
+        self.assertIn("Enlace para cobrar a la otra cuenta de Beli", message)
         self.assertTrue(message.endswith(link["uri"]))
         self.assertEqual(self.luna.call("belo_list_collection_links", {})["data"], [])
         self.assertEqual(self.sol.call("belo_list_collection_links", {})["data"], [link])

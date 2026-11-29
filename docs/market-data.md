@@ -1,6 +1,6 @@
 # Market reference rates
 
-Ask Ana de Belo **“¿Cómo cambió el dólar frente al peso colombiano en el último mes?”**. An explicit request for a rate or a historical comparison returns the reference in the same reply. When Ana de Belo suggests a lookup, it names the pair, source and period and waits for consent. A daily rate shows the amount of the quote currency per unit of the base currency, together with its observation date. A comparison shows both dated rates and the percentage change in that direction.
+Ask Beli **“¿Cómo cambió el dólar frente al peso colombiano en el último mes?”**. An explicit request for a rate or a historical comparison returns the reference in the same reply. When Beli suggests a lookup, it names the pair, source and period and waits for consent. A daily rate shows the amount of the quote currency per unit of the base currency, together with its observation date. A comparison shows both dated rates and the percentage change in that direction.
 
 | Pair | Source available in chat |
 | --- | --- |

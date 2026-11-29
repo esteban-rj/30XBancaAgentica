@@ -142,7 +142,7 @@ class TelegramAPI:
     def send_animation(self, chat_id, gif):
         if not isinstance(gif, bytes) or not gif.startswith((b"GIF87a", b"GIF89a")):
             raise TelegramError("sendAnimation", permanent=True)
-        return self._send_media("sendAnimation", chat_id, "animation", "ana-de-belo.gif", "image/gif", gif)
+        return self._send_media("sendAnimation", chat_id, "animation", "beli.gif", "image/gif", gif)
 
     def _send_media(self, operation, chat_id, field, filename, mime_type, data):
         chat_id = private_chat_id(chat_id)

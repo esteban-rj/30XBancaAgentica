@@ -58,7 +58,7 @@ const errorMessages = new Map([
   ["Invalid browser session token.", "La sesión no es válida. Recarga la página."],
   ["The linked account is unavailable.", "La cuenta vinculada no está disponible."],
   ["Link your belo account in WhatsApp.", "Vincula tu cuenta de belo en WhatsApp."],
-  ["Quote unavailable. Ask Ana de Belo for a new quote.", "La cotización no está disponible. Pide una nueva a Ana de Belo."],
+  ["Quote unavailable. Ask Beli for a new quote.", "La cotización no está disponible. Pide una nueva a Beli."],
   ["The linked quote is unavailable.", "La cotización vinculada no está disponible."],
   ["This quote is unavailable for the linked account.", "La cotización no está disponible para la cuenta vinculada."],
   ["The linked account changed. Ask for a new quote.", "La cuenta vinculada cambió. Pide una nueva cotización."],

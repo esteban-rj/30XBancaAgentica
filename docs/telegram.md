@@ -1,13 +1,14 @@
 <a name="connect-belocito-to-telegram"></a>
+<a name="connect-ana-de-belo-to-telegram"></a>
 
-# Connect Ana de Belo to Telegram
+# Connect Beli to Telegram
 
 The optional Telegram service runs on the Mac alongside the WhatsApp gateway. It polls the Telegram Bot API over outbound HTTPS and needs no public listener or Telegram webhook. [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
 
 ## Create a bot and start the service
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name and username. Copy the token into `TELEGRAM_BOT_TOKEN` in the project's private `.env` on the Mac. [Telegram bot setup](https://core.telegram.org/bots/features#creating-a-new-bot)
-2. From the checkout on the Mac, select the Docker context running Ana de Belo and start the service. For the project's isolated Colima profile, run the commands below. With Docker Desktop, omit the `export` line.
+2. From the checkout on the Mac, select the Docker context running Beli and start the service. For the project's isolated Colima profile, run the commands below. With Docker Desktop, omit the `export` line.
 
    ```sh
    export DOCKER_CONTEXT=colima-banca
@@ -28,13 +29,13 @@ First [pair the owner's WhatsApp number](whatsapp.md#pair-your-phone-and-test-te
    docker compose exec telegram python -m gateway.telegram link USER_ID
    ```
 
-3. Copy the full `/start CODE` command printed in Terminal and send it in the same private chat. The code expires in ten minutes. Your Telegram pairing uses the same Ana de Belo profile as the linked WhatsApp number. Saved obligations are shared, and each chat keeps its own recent conversation.
+3. Copy the full `/start CODE` command printed in Terminal and send it in the same private chat. The code expires in ten minutes. Your Telegram pairing uses the same Beli profile as the linked WhatsApp number. Saved obligations are shared, and each chat keeps its own recent conversation.
 
 ## Check text, voice and balance
 
-1. Send **“¿Quién eres?”** and look for Ana de Belo's text reply.
+1. Send **“¿Quién eres?”** and look for Beli's text reply.
 2. With transcription and spoken replies enabled, send a voice note asking **“¿Quién eres?”** and listen for a short audio reply. With transcription alone, look for text.
-3. Send **`/ana`** to see the animated 3D mascot.
+3. Send **`/beli`** to see the animated 3D mascot.
 4. With the current belo connector authorized, ask **“¿Qué saldo tengo en USDC?”** in the bot's private chat. Compare the answer with the same account in the belo app. The Telegram service uses the existing belo grant in the Mac connector. [Authorize the connector](belo-local.md#authorize-the-connector-on-your-mac)
 
 For transfers, swaps or Pix, open the quote review link in a browser on the Mac and sign in to the owner page. The owner reviews and approves the exact provider quote there.
@@ -43,7 +44,7 @@ Telegram stores bot conversations as cloud chats. Messages such as balance repli
 
 ## Authorize belo from the Mac when WhatsApp delivery is unavailable
 
-With the owner's Telegram chat already paired, run this command from the project directory in Mac Terminal. Use the Docker context running Ana de Belo and make sure the current Telegram service is running. If an older connector occupies port 8765, finish any open quote reviews and stop that connector in its own Terminal before continuing.
+With the owner's Telegram chat already paired, run this command from the project directory in Mac Terminal. Use the Docker context running Beli and make sure the current Telegram service is running. If an older connector occupies port 8765, finish any open quote reviews and stop that connector in its own Terminal before continuing.
 
 ```sh
 python3 -m scripts.connect_telegram_belo
@@ -59,9 +60,9 @@ Sign in to the intended belo account in the browser on the Mac and review the pe
 
 ## Receive deposit notices
 
-With the expanded belo grant active, send **“activa avisos de ingresos”** in the paired Telegram chat to receive deposit notices there. Add **“al 20%”** to choose the share Ana de Belo offers to calculate. The most recent opt-in selects the chat that receives notices. The Mac and connector must stay online for deposit checks. Telegram can receive the opted-in notices beyond the WhatsApp service window.
+With the expanded belo grant active, send **“activa avisos de ingresos”** in the paired Telegram chat to receive deposit notices there. Add **“al 20%”** to choose the share Beli offers to calculate. The most recent opt-in selects the chat that receives notices. The Mac and connector must stay online for deposit checks. Telegram can receive the opted-in notices beyond the WhatsApp service window.
 
-The notice asks about setting money aside in a savings vault. Reply **“sí”** to calculate the configured share once Ana de Belo verifies the deposit, or send a percentage such as **“20%”**. When multiple vaults match the deposit currency, choose one by name or number. Open the vault in belo to confirm the deposit. In staging, you can request a simulated funding quote and review it on the Mac. To stop the notices, send **“desactiva avisos de ingresos”**.
+The notice asks about setting money aside in a savings vault. Reply **“sí”** to calculate the configured share once Beli verifies the deposit, or send a percentage such as **“20%”**. When multiple vaults match the deposit currency, choose one by name or number. Open the vault in belo to confirm the deposit. In staging, you can request a simulated funding quote and review it on the Mac. To stop the notices, send **“desactiva avisos de ingresos”**.
 
 ## Unlink Telegram
 

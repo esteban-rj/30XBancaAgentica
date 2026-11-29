@@ -204,7 +204,7 @@ def main(argv=None):
             if args.expanded:
                 print("Granted permissions: " + ", ".join(sorted(bridge.scopes)), flush=True)
                 print(missing_permissions_report(bridge.scopes), flush=True)
-                print(f"Exposed {len(bridge.available) + 1} read and proposal tools to Ana de Belo.", flush=True)
+                print(f"Exposed {len(bridge.available) + 1} read and proposal tools to Beli.", flush=True)
             print("From your paired WhatsApp number, send this text to the agent:", flush=True)
             print("conecta belo " + pairing, flush=True)
             print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)

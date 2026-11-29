@@ -187,7 +187,7 @@ class StagingProvider:
                 if name == "belo_create_collection_link":
                     link = db.execute("SELECT * FROM collection_links WHERE merchant=? AND id=?", (self.account, row["id"])).fetchone()
                     item = collection_data(link, self.ledger.clock())
-                    return {"display": "Enlace para cobrar a la otra cuenta de Ana de Belo\n" + collection_line(item)} if chat else item
+                    return {"display": "Enlace para cobrar a la otra cuenta de Beli\n" + collection_line(item)} if chat else item
                 if name == "belo_simulate_deposit":
                     msg = f"Depósito recibido · {args['amount']} {asset(args['currency'])}\nReferencia {row['id']}"
                     return {"display": msg} if chat else transaction(db, self.account, row["id"])

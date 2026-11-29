@@ -208,16 +208,16 @@ class Channel:
         if pair:
             spanish = pair[1].casefold() == "vincula"
             if state.redeem(sender, pair[2], self.ledger.clock()):
-                return ("Tu número quedó vinculado a Ana de Belo. Puedes escribirme o enviarme una nota de voz."
-                        if spanish else "Your number is linked to Ana de Belo. Send me a message or a voice note.")
+                return ("Tu número quedó vinculado a Beli. Puedes escribirme o enviarme una nota de voz."
+                        if spanish else "Your number is linked to Beli. Send me a message or a voice note.")
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
         if state.binding.get("sender") != sender:
             return PAIRING_PROMPT
         if command in ("disconnect", "desvincula"):
             state.revoke()
             if command == "desvincula":
-                return "Este número quedó desvinculado de Ana de Belo."
-            return "This number has been disconnected from Ana de Belo."
+                return "Este número quedó desvinculado de Beli."
+            return "This number has been disconnected from Beli."
         state.check()
         if kind == "audio":
             content, error = self.transcribe(data, r"[0-9]{1,40}")
@@ -279,8 +279,8 @@ class Channel:
                 answer = self.agent.respond(safe_text, binding, profile, turn, **context)
             if answer and contains_unregistered_links(answer, staging):
                 answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
-            return AgentReply(answer or ("Ana de Belo no pudo responder en este momento. Intenta de nuevo. "
-                                         "/ Ana de Belo is unavailable. Please try again."))
+            return AgentReply(answer or ("Beli no pudo responder en este momento. Intenta de nuevo. "
+                                         "/ Beli is unavailable. Please try again."))
         spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
         confirmation = command.strip(QUERY_PUNCTUATION)
         if confirmation in ("sí", "si", "no", "yes") or OWNER_DECISION.search(command):

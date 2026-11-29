@@ -396,10 +396,10 @@ class BelocitoTests(unittest.TestCase):
             self.assertNotEqual(claim, tools.finish(claim))
 
     def test_identity_and_unverified_balance_after_obligation_read(self):
-        reply = "I’m Ana de Belo. What do you need?"
+        reply = "I’m Beli. What do you need?"
 
         def model(**request):
-            self.assertIn("introduce yourself as Ana de Belo", request["messages"][0]["content"])
+            self.assertIn("introduce yourself as Beli", request["messages"][0]["content"])
             return Stream(chunk(reply, "stop"))
 
         self.assertEqual(self.ask("Who are you?", model), reply)

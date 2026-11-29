@@ -29,7 +29,7 @@ def setup_channel(ledger, api, bot_id, stack, *, enable_speech=True):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Ana de Belo private Telegram channel")
+    parser = argparse.ArgumentParser(description="Beli private Telegram channel")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("serve")
     actions.add_parser("health")

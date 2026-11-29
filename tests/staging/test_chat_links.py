@@ -149,7 +149,7 @@ class StagingChatLinksTests(unittest.TestCase):
         self.use_tool = ("belo_create_collection_link", {"amount": "19", "currency": "USDT"})
         created = self.send("Crea un cobro de 19 USDT")
         expected = self.luna.call("belo_list_collection_links", {})["data"][0]["uri"]
-        self.assertIn("Enlace para cobrar a la otra cuenta de Ana de Belo", created)
+        self.assertIn("Enlace para cobrar a la otra cuenta de Beli", created)
         self.assertTrue(created.endswith(expected))
         self.assertNotIn(expected, json.dumps(self.model_turns))
         second = self.luna.call("belo_create_collection_link", {"amount": "5", "currency": "USDT"}, "e" * 64)["uri"]

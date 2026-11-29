@@ -70,9 +70,9 @@ class VaultCapabilityTests(unittest.TestCase):
 
     def test_failed_classifier_allows_a_new_topic_and_ordinary_followups(self):
         self.show_spanish_guide()
-        model = Mock(side_effect=[OSError("Synthetic interruption"), Stream(chunk("¡Hola! Soy Ana de Belo.", "stop"))])
+        model = Mock(side_effect=[OSError("Synthetic interruption"), Stream(chunk("¡Hola! Soy Beli.", "stop"))])
         answer = self.ask("¿Quién eres?", model, 2)
-        self.assertIn("Ana de Belo", answer)
+        self.assertIn("Beli", answer)
         classifier, normal = model.call_args_list
         self.assertFalse(classifier.kwargs["tools"])
         self.assertTrue(normal.kwargs["tools"])

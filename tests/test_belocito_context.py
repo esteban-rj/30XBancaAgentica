@@ -155,7 +155,7 @@ class ContextTests(unittest.TestCase):
         memory = FinancialMemory(PROFILE, "7" * 64, path=self.memory_file, allowed_writes=allowed_memory_writes(text))
         memory.call("save_obligation", {"label": "Internet", "amount": "95000", "currency": "COP", "recurrence": "monthly"})
         no_model = Mock(side_effect=AssertionError)
-        self.ask(11, "Olvida esta conversación", no_model, durable=True)
+        self.ask(11, "Beli, olvida esta conversación", no_model, durable=True)
         self.assertEqual([row["label"] for row in memory.call("list_obligations", {})["obligations"]], ["Internet"])
         self.ask(12, "Borra mi memoria", no_model, durable=True)
         self.assertEqual(memory.call("list_obligations", {})["obligations"], [])

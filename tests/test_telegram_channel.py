@@ -155,19 +155,20 @@ class TelegramChannelTests(unittest.TestCase):
         self.agent.respond.assert_called_once()
 
     def test_mascot_animation_delivers_once_and_only_to_paired_private_chat(self):
-        self.text("/ana", 2)
+        self.text("/beli", 2)
         self.api.send_animation.assert_not_called()
         self.pair()
-        self.text("/ana", 11, user=self.owner)
+        self.text("/beli", 11, user=self.owner)
         self.api.send_animation.assert_not_called()
-        self.text("/ana", 11)
-        self.text("/ana", 11)
+        self.text("/beli", 11)
+        self.text("/beli", 11)
         self.api.send_animation.assert_called_once()
         user, gif = self.api.send_animation.call_args.args
         self.assertEqual(user, self.user)
         self.assertTrue(gif.startswith(b"GIF89a"))
-        self.text("/belocito", 12)
-        self.assertEqual(self.api.send_animation.call_count, 2)
+        self.text("/ana", 12)
+        self.text("/belocito", 13)
+        self.assertEqual(self.api.send_animation.call_count, 3)
         self.api.send_animation.assert_called_with(self.user, gif)
         self.agent.respond.assert_not_called()
 

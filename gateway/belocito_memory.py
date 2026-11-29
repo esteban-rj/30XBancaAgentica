@@ -71,7 +71,7 @@ def allowed_memory_writes(text):
     if AMBIGUOUS.search(phrase) or re.search(r"(?:^|\s)'|'(?:$|\s)", phrase):
         return WritePermission()
     phrase = " ".join(phrase.split()).rstrip(". ")
-    phrase = re.sub(r"^(?:(?:ana de belo|belocito)[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
+    phrase = re.sub(r"^(?:(?:beli|ana de belo|belocito)[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
     phrase = re.sub(r"[, ]+(?:por favor|please)$", "", phrase)
     normal = re.sub(r"^(?:quiero que |i want you to )", "", phrase)
     for subjunctive, imperative in (("recuerdes ", "recuerda "), ("guardes ", "guarda "), ("anotes ", "anota "),

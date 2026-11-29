@@ -1,6 +1,6 @@
 ---
 name: update-readme-for-pr
-description: Update the engineering harness in docs/ARCHITECTURE.md and the business-facing README when a pull request changes Ana de Belo.
+description: Update the engineering harness in docs/ARCHITECTURE.md and the business-facing README when a pull request changes Beli.
 ---
 
 # Update the README for a pull request
