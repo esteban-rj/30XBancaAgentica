@@ -8,6 +8,8 @@
 
 Creado para el reto de banca agéntica de belo en el Hackathon 30X. [belo](https://www.belo.app/co) · [Hackathon 30X](https://hackathon.30x.com/)
 
+[Mira la demo de Beli para la hackatón en YouTube (2:22)](https://youtube.com/shorts/OqWYzKN1Ehw)
+
 ## Qué puedes pedirle a Beli
 
 Los GIFs recrean conversaciones del simulador con cuentas ficticias. Revisa las condiciones de cada movimiento antes de aprobarlo.

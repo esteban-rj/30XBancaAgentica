@@ -11,6 +11,8 @@
 
 Built for the belo Agentic Banking challenge at the 30X Hackathon. [belo](https://www.belo.app/co) · [30X Hackathon](https://hackathon.30x.com/)
 
+[Watch the Beli hackathon demo on YouTube (2:22)](https://youtube.com/shorts/OqWYzKN1Ehw)
+
 ## What you can ask Beli
 
 The clips show English translations of simulated conversations with fictional accounts. Review every proposed movement before approving it.
