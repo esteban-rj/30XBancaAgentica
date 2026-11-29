@@ -134,6 +134,8 @@ The simulator covers the 17 published permission families with representative ba
 
 ## Use case flows
 
+The [product walkthrough](../README.md#what-you-can-ask-beli) presents synthetic chat replays and the planned next steps. The cases below describe the available tools and where owner approval applies.
+
 ### How Hermes and the Python gateway handle a message
 
 The gateway authenticates Meta and checks the phone pairing. Hermes sends the message or transcript, recent context and available tools to Terra. Terra interprets the request and chooses whether to answer, ask for clarification or use a tool. The Mac verifies the tool, grant and arguments before reading an account. Local memory changes require explicit consent. Only the authenticated owner can approve a movement.

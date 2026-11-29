@@ -3,18 +3,12 @@
 
 # Meet Beli
 
-<img src="../banking/static/belocito-3d.webp" alt="Beli’s 3D logo" width="112" height="112">
+![Beli, a violet 3D assistant, with the belo and 30X logos](media/beli-cover.webp)
 
-Beli puts your belo account a message away. Ask for a balance, keep track of bills and find a little more room to save. Write or send a voice note on WhatsApp or Telegram.
+**Give your money a plan, in one chat.** Ask Beli to help you set aside part of a deposit, see which bills are coming up or estimate what you'll spend next month. Send a message or a voice note from WhatsApp or Telegram.
 
-- **Make room in your budget.** Say **“Necesito ahorrar”** to compare the subscriptions you have saved and see how much you could keep by dropping one.
-- **Give a deposit a purpose.** Set aside a share of a new deposit in a savings vault you choose.
-- **Follow your currencies.** See how your currencies moved against the dollar over the past month, right from the dashboard.
-- **Plan for the next bill.** Save the bills you pay every month. Try the sample household to see how Beli estimates a recurring charge.
-- **Talk it through.** Ask **“Respóndeme en voz”** to hear a short answer in a Colombian voice when spoken replies are enabled. You can ask for the breakdown if you want the details.
+**Your next step gets easier.** Beli can help you choose a vault, see if a charge stands out or find a subscription you could drop. Each proposed movement comes with terms you can review.
 
-Send **`/beli`** in your paired Telegram chat to see Beli in 3D.
+**Try the conversations.** Use fictional money to see how Beli handles a deposit, a collection link, a payment quote or a forecast. The walkthrough also shows what's planned for automatic payments, better timing for moving savings, and vault returns in USD. [See Beli in chat](../README.md#what-you-can-ask-beli) · [Explore the dashboard](../README.md#your-money-at-a-glance)
 
-![Beli's animated purple robot face](../gateway/belocito.gif)
-
-[Explore the use cases](ARCHITECTURE.md#use-case-flows)
+Built for the belo Agentic Banking challenge at the 30X Hackathon. [belo](https://www.belo.app/co) · [30X Hackathon](https://hackathon.30x.com/)
