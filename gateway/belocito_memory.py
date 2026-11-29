@@ -183,7 +183,8 @@ CATALOG = (
 )
 MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
                           "description": "Optional UTC calendar month within imported account history."},
-                "language": {"enum": ["es", "en"]}}
+                "language": {"enum": ["es", "en"], "description": "Use the person's requested reply language, "
+                             "or the language of the current message or voice transcript."}}
 ANALYTICS_CATALOG = (
     descriptor("monthly_spending", "Read monthly spending from settled transaction history. Compare the current UTC "
                "month to date with the entire previous calendar month in each original currency, plus spending categories.", MONTH_FIELDS),

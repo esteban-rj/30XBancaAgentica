@@ -15,6 +15,10 @@ from .owner import ComposeAccess, RequestError, equal_token
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/belocito-logo.png": ("belocito-logo.png", "image/png"),
+    "/belocito-icon.png": ("belocito-icon.png", "image/png"),
+    "/language.js": ("language.js", "text/javascript; charset=utf-8"),
+    "/dashboard-i18n.js": ("dashboard-i18n.js", "text/javascript; charset=utf-8"),
     "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
     "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
     "/inter-latin.woff2": ("inter-latin.woff2", "font/woff2"),

@@ -13,19 +13,44 @@ const titles = new Map([
   ["anomalies", "Spending anomalies"], ["skills", "Saved skills"],
 ]);
 const reportViews = new Set(["overview", "transactions", "anomalies"]);
-const shortDate = new Intl.DateTimeFormat("en", {month: "short", day: "numeric", timeZone: "UTC"});
-const monthName = new Intl.DateTimeFormat("en", {month: "long", year: "numeric", timeZone: "UTC"});
-const categoryNames = {
-  housing: "Housing", utilities: "Utilities", food: "Food & groceries", transport: "Transport",
-  leisure: "Leisure", shopping: "Shopping", salary: "Salary", freelance: "Freelance",
-  deposit: "Deposit", transfer: "Transfer", withdrawal: "Withdrawal", pix_payout: "Pix payment",
-  swap: "Currency exchange", payment: "Payment", vault: "Vault movement", card: "Card", other: "Other",
-};
+const languagePickers = [...document.querySelectorAll("[data-language-picker]")];
+const staticText = [...document.querySelectorAll("[data-i18n]")].map(node => [node, node.textContent]);
+const staticAttributes = ["aria-label", "title"].flatMap(attribute =>
+  [...document.querySelectorAll(`[${attribute}]`)].map(node => [node, attribute, node.getAttribute(attribute)]));
+let shortDate;
+let monthName;
 const pageSize = 7;
 let account;
 let csrf = "";
 let direction = "all";
 let page = 1;
+
+function renderLanguage() {
+  const language = BelocitoLanguage.get();
+  document.documentElement.lang = language;
+  if (form.elements.owner_key.validity.customError) {
+    form.elements.owner_key.setCustomValidity(translated("Enter your owner access key to continue."));
+  }
+  for (const picker of languagePickers) picker.value = language;
+  for (const [node, source] of staticText) node.textContent = translated(source);
+  for (const [node, attribute, source] of staticAttributes) node.setAttribute(attribute, translated(source));
+  const locale = language === "es" ? "es-CO" : "en-US";
+  shortDate = new Intl.DateTimeFormat(locale, {month: "short", day: "numeric", timeZone: "UTC"});
+  monthName = new Intl.DateTimeFormat(locale, {month: "long", year: "numeric", timeZone: "UTC"});
+  for (const node of document.querySelectorAll("[data-message]")) node.textContent = translated(node.dataset.message);
+  if (account) renderAccount(reportMonth.value);
+  else showView();
+}
+
+function message(id, source) {
+  const node = byId(id);
+  node.dataset.message = source;
+  node.textContent = translated(source);
+}
+
+function errorMessage(error) {
+  return Object.hasOwn(dashboardSpanish, error.message) ? error.message : "The account desk could not load your request.";
+}
 
 function text(id, value) {
   byId(id).textContent = value;
@@ -48,8 +73,9 @@ function dateLabel(value) {
 
 function formattedAmount(value) {
   const [whole, fraction] = String(value).split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction ? `${grouped}.${fraction}` : grouped;
+  const spanish = BelocitoLanguage.get() === "es";
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, spanish ? "." : ",");
+  return fraction ? grouped + (spanish ? "," : ".") + fraction : grouped;
 }
 
 function amount(value, unit) {
@@ -57,7 +83,7 @@ function amount(value, unit) {
 }
 
 function category(key) {
-  return categoryNames[key] || categoryNames.other;
+  return account.category_labels?.[key]?.[BelocitoLanguage.get()] ?? translated("Other");
 }
 
 function emptyState(id, empty, reason) {
@@ -66,10 +92,10 @@ function emptyState(id, empty, reason) {
 }
 
 function historyStatus() {
-  if (!account.paired) return "Pair your chat on this Mac to view saved account activity.";
-  if (!account.connected) return "Connect your belo account from your paired chat.";
-  if (!account.as_of) return "Transaction history will appear after your first account sync.";
-  if (!account.has_coverage) return "The selected month is outside the synchronized history.";
+  if (!account.paired) return translated("Pair your chat on this Mac to view saved account activity.");
+  if (!account.connected) return translated("Connect your belo account from your paired chat.");
+  if (!account.as_of) return translated("Transaction history will appear after your first account sync.");
+  if (!account.has_coverage) return translated("The selected month is outside the synchronized history.");
   return "";
 }
 
@@ -87,7 +113,7 @@ function clearAccount() {
   }
 }
 
-function showLogin(message) {
+function showLogin(prompt) {
   clearAccount();
   csrf = "";
   workspace.hidden = true;
@@ -98,7 +124,8 @@ function showLogin(message) {
   direction = "all";
   page = 1;
   for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.direction === direction));
-  text("welcome-message", message);
+  message("welcome-message", prompt);
+  showView();
 }
 
 async function request(path, options) {
@@ -124,13 +151,13 @@ function setCurrencyOptions() {
   if (units.includes(selected)) currency.value = selected;
 }
 
-function setMonthOptions() {
+function setMonthOptions(selected) {
   reportMonth.replaceChildren(...account.report_months.map(period => {
     const option = element("option", monthName.format(dateValue(`${period}-01`)));
     option.value = period;
     return option;
   }));
-  reportMonth.value = account.report_date.slice(0, 7);
+  reportMonth.value = account.report_months.includes(selected) ? selected : account.report_date.slice(0, 7);
 }
 
 function renderChart(rows, unit) {
@@ -147,7 +174,7 @@ function renderChart(rows, unit) {
   axis.replaceChildren();
   if (!highest) return;
   const peakDate = rows.find(row => Number(row.amount) === highest).date;
-  chart.setAttribute("aria-label", `Daily spending in ${unit}. Highest on ${dateLabel(peakDate)}.`);
+  chart.setAttribute("aria-label", translated("Daily spending in {unit}. Highest on {date}.", {unit, date: dateLabel(peakDate)}));
   bars.style.gridTemplateColumns = `repeat(${monthDates.length}, minmax(0, 1fr))`;
   for (const day of monthDates) {
     const value = Number(values.get(day) || 0);
@@ -180,14 +207,14 @@ function renderSpending() {
     const change = summary.change_percent;
     const mark = Number(change) > 0 ? "+" : "";
     comparison.append(element("strong", `${mark}${formattedAmount(change)}%`),
-      ` vs previous month (${amount(summary.previous, unit)})`);
+      " " + translated("vs previous month ({previous})", {previous: amount(summary.previous, unit)}));
   } else if (summary) {
-    comparison.textContent = account.has_comparison ? "No spending was recorded in the previous month."
-      : "The previous month is outside the synchronized history.";
+    comparison.textContent = account.has_comparison ? translated("No spending was recorded in the previous month.")
+      : translated("The previous month is outside the synchronized history.");
   }
 
   renderChart(daily, unit);
-  const emptyMessage = historyStatus() || "No spending in this currency was recorded for this month.";
+  const emptyMessage = historyStatus() || translated("No spending in this currency was recorded for this month.");
   emptyState("spending-empty", daily.length === 0, emptyMessage);
   emptyState("category-empty", categories.length === 0, emptyMessage);
 
@@ -233,9 +260,10 @@ function renderTransactions() {
   byId("transaction-pages").hidden = pages < 2;
   byId("transaction-prev").disabled = page <= 1;
   byId("transaction-next").disabled = page >= pages;
-  text("transaction-page", `Page ${page} of ${pages}`);
-  text("transaction-count", rows.length ? `${rows.length} recent ${rows.length === 1 ? "movement" : "movements"}` : "");
-  emptyState("transaction-empty", rows.length === 0, historyStatus() || "No recent transactions match this filter.");
+  text("transaction-page", translated("Page {page} of {pages}", {page, pages}));
+  const countLabel = rows.length === 1 ? "{count} recent movement" : "{count} recent movements";
+  text("transaction-count", rows.length ? translated(countLabel, {count: rows.length}) : "");
+  emptyState("transaction-empty", rows.length === 0, historyStatus() || translated("No recent transactions match this filter."));
 }
 
 function itemRow(title, detail, value) {
@@ -249,30 +277,31 @@ function itemRow(title, detail, value) {
 
 function obligationRow(row) {
   const schedule = [];
-  if (row.due_date) schedule.push(`Due ${dateLabel(row.due_date)}`);
-  if (row.recurrence) schedule.push(row.recurrence[0].toUpperCase() + row.recurrence.slice(1));
+  if (row.due_date) schedule.push(translated("Due {date}", {date: dateLabel(row.due_date)}));
+  if (row.recurrence) schedule.push(translated(row.recurrence[0].toUpperCase() + row.recurrence.slice(1)));
   return itemRow(row.label, schedule.join(" · "), amount(row.amount, row.currency));
 }
 
 function skillRow(row) {
   if (row.kind === "income_above_amount") {
-    return itemRow("Income alert", "Triggers when a deposit exceeds your threshold", amount(row.amount, row.currency));
+    return itemRow(translated("Income alert"), translated("Triggers when a deposit exceeds your threshold"), amount(row.amount, row.currency));
   }
   if (row.kind === "unusual_spending") {
-    return itemRow("Unusual spending alert", "Triggers when a new expense falls outside your usual pattern",
-      row.currency || "All currencies");
+    return itemRow(translated("Unusual spending alert"), translated("Triggers when a new expense falls outside your usual pattern"),
+      row.currency || translated("All currencies"));
   }
-  const scope = row.currency ? `Spending in ${row.currency}` : "Spending";
-  return itemRow("Monthly spending alert", `${scope} rises above your threshold`, `+${row.percent}%`);
+  const condition = row.currency ? translated("Spending in {unit} rises above your threshold", {unit: row.currency})
+    : translated("Spending rises above your threshold");
+  return itemRow(translated("Monthly spending alert"), condition, `+${formattedAmount(row.percent)}%`);
 }
 
 function renderMemory() {
   byId("obligation-list").replaceChildren(...account.obligations.map(obligationRow));
   byId("skill-list").replaceChildren(...account.skills.map(skillRow));
   emptyState("obligation-empty", account.obligations.length === 0,
-    account.paired ? "Ask BELOCITO in your paired chat to remember an obligation." : "Pair your chat to see your saved obligations.");
+    account.paired ? translated("Ask BELOCITO in your paired chat to remember an obligation.") : translated("Pair your chat to see your saved obligations."));
   emptyState("skill-empty", account.skills.length === 0,
-    account.paired ? "Ask BELOCITO to save a monthly spending alert." : "Pair your chat to see your saved skills.");
+    account.paired ? translated("Ask BELOCITO to save a monthly spending alert.") : translated("Pair your chat to see your saved skills."));
 }
 
 function renderAnomalies() {
@@ -280,10 +309,11 @@ function renderAnomalies() {
   const anomalies = account.anomalies.filter(row => row.currency === currency.value)
     .sort((a, b) => deviation(b) - deviation(a));
   const anomalyRow = row => itemRow(category(row.category),
-    `${dateLabel(row.date)} · Prior average ${amount(row.mean, row.currency)}`, amount(row.amount, row.currency));
+    dateLabel(row.date) + " · " + translated("Prior average {average}", {average: amount(row.mean, row.currency)}),
+    amount(row.amount, row.currency));
   byId("anomaly-list").replaceChildren(...anomalies.map(anomalyRow));
   byId("anomaly-preview").replaceChildren(...anomalies.slice(0, 2).map(anomalyRow));
-  const reason = historyStatus() || "No spending anomalies were flagged this month.";
+  const reason = historyStatus() || translated("No spending anomalies were flagged this month.");
   emptyState("anomaly-empty", anomalies.length === 0, reason);
   emptyState("anomaly-preview-empty", anomalies.length === 0, reason);
 }
@@ -298,11 +328,12 @@ function renderData() {
   renderAnomalies();
 }
 
-function renderAccount() {
+function renderAccount(selectedMonth) {
   byId("environment").hidden = account.environment !== "staging";
-  const status = account.as_of ? `Belo activity · History synced ${dateLabel(account.as_of)}` : historyStatus();
+  const status = account.as_of ? translated("Belo activity · History synced {date}", {date: dateLabel(account.as_of)})
+    : historyStatus();
   text("connection-status", status);
-  setMonthOptions();
+  setMonthOptions(selectedMonth);
   setCurrencyOptions();
   showView();
   renderData();
@@ -318,7 +349,7 @@ async function loadAccount() {
     renderAccount();
   } catch (error) {
     clearAccount();
-    text("notice", error.message);
+    message("notice", errorMessage(error));
     byId("notice").hidden = false;
   } finally {
     refresh.disabled = false;
@@ -336,6 +367,11 @@ async function openSession(options) {
   await loadAccount();
 }
 
+form.elements.owner_key.addEventListener("invalid", event => {
+  if (event.target.validity.valueMissing) event.target.setCustomValidity(translated("Enter your owner access key to continue."));
+});
+form.elements.owner_key.addEventListener("input", event => event.target.setCustomValidity(""));
+
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const submit = form.querySelector("button");
@@ -345,7 +381,7 @@ form.addEventListener("submit", async event => {
   try {
     await openSession({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})});
   } catch (error) {
-    text("welcome-message", error.message);
+    message("welcome-message", errorMessage(error));
   } finally {
     submit.disabled = false;
   }
@@ -357,7 +393,7 @@ byId("logout").addEventListener("click", async () => {
     showLogin("You are signed out.");
     byId("owner-key").focus();
   } catch (error) {
-    text("notice", error.message);
+    message("notice", errorMessage(error));
     byId("notice").hidden = false;
   }
 });
@@ -385,9 +421,9 @@ function showView(focus = false) {
     if (link.hash === `#${activeView}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  const title = titles.get(activeView);
+  const title = translated(titles.get(activeView));
   text("view-title", title);
-  document.title = `BELOCITO · ${title}`;
+  document.title = `BELOCITO · ${workspace.hidden ? translated("Sign in") : title}`;
   const filtersAvailable = Boolean(account) && reportViews.has(activeView);
   byId("month-control").hidden = !filtersAvailable || !reportMonth.options.length;
   byId("currency-control").hidden = !filtersAvailable || !currency.options.length;
@@ -403,5 +439,11 @@ document.querySelector(".skip-link").addEventListener("click", event => {
 });
 window.addEventListener("hashchange", () => showView(true));
 window.addEventListener("pageshow", event => { if (event.persisted) openSession().catch(() => {}); });
-showView();
-openSession().catch(error => { if (form.hidden) text("welcome-message", error.message); });
+for (const picker of languagePickers) {
+  picker.addEventListener("change", () => {
+    BelocitoLanguage.set(picker.value);
+    renderLanguage();
+  });
+}
+renderLanguage();
+openSession().catch(error => { if (form.hidden) message("welcome-message", errorMessage(error)); });

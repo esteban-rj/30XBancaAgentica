@@ -295,6 +295,8 @@ In staging, send **“Activa avisos de ingresos al 20%”** and then **“Simula
 
 ### UC-07 · Explore spending and teach a personal alert
 
+Monthly spending and anomaly reports use the reply language selected by Hermes for the current message or transcript. The chat and dashboard share Spanish and English category labels. The ledger groups movements by stable category codes and keeps each amount in its original currency.
+
 The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. It initially requests the current month and six preceding months, resumes partial imports and includes an overlap for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart.
 
 The monthly report compares the selected calendar month with the whole previous month in each original currency. The current month is month-to-date. Vault movements and swaps are excluded from spending. An outgoing transaction to an external destination can count as spending when its receipt does not identify the destination as another account of the same owner. With a zero previous total or missing prior history, the percentage is unavailable. An expense is unusual when it exceeds its category and currency's mean plus two population standard deviations across the preceding three months, using at least three observations. The earliest imported months can have a shorter baseline.
@@ -305,7 +307,9 @@ Ask **“Avísame si gasto un 15% más que el mes pasado”**, **“Avísame de 
 
 Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGING_OWNER_SECRET` from `.env.staging`. Docker publishes the owner service on loopback through its own bridge. The dashboard reads the paired owner's local reports. Overview shows the account summary. Transactions shows recent movements and direction filters. Anomalies shows expenses that differ from past spending. Month and currency apply to those activity views. Obligations and Saved skills show the owner's saved items across months. Each section has a direct link that can be bookmarked. Analytics tool responses place a private placeholder in the model request and render spending amounts on the Mac.
 
-The dashboard keeps the BELOCITO identity and uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. Charts and transaction tables use tabular numbers.
+The dashboard uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. The README, dashboard and approval page share BELOCITO’s robot logo. Both web pages also serve a 32-pixel version for browser tabs. Charts and transaction tables use tabular numbers.
+
+The language selector is available before and after sign-in. The dashboard and quote review use the browser’s language preference until the owner chooses Spanish or English. The browser remembers the choice on the local site. View labels, dates and filters follow the selected language. Account names, currency codes and quoted terms keep their original values.
 
 ## Integration tests
 

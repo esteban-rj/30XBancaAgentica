@@ -16,8 +16,24 @@ from banking.belo_capabilities import currency, instant, positive
 
 
 KEY = re.compile(r"[0-9a-f]{64}")
-CATEGORIES = frozenset(("housing", "utilities", "food", "transport", "leisure", "shopping", "salary", "freelance",
-                        "deposit", "transfer", "withdrawal", "pix_payout", "swap", "vault", "payment", "other"))
+CATEGORY_LABELS = {
+    "housing": {"es": "Vivienda", "en": "Housing"},
+    "utilities": {"es": "Servicios públicos", "en": "Utilities"},
+    "food": {"es": "Alimentación", "en": "Food & groceries"},
+    "transport": {"es": "Transporte", "en": "Transport"},
+    "leisure": {"es": "Ocio", "en": "Leisure"},
+    "shopping": {"es": "Compras", "en": "Shopping"},
+    "salary": {"es": "Salario", "en": "Salary"},
+    "freelance": {"es": "Trabajo independiente", "en": "Freelance"},
+    "deposit": {"es": "Depósito", "en": "Deposit"},
+    "transfer": {"es": "Transferencia", "en": "Transfer"},
+    "withdrawal": {"es": "Retiro", "en": "Withdrawal"},
+    "pix_payout": {"es": "Pago con Pix", "en": "Pix payment"},
+    "swap": {"es": "Cambio de moneda", "en": "Currency exchange"},
+    "vault": {"es": "Movimiento de alcancía", "en": "Vault movement"},
+    "payment": {"es": "Pago", "en": "Payment"},
+    "other": {"es": "Otros", "en": "Other"},
+}
 DIRECTIONS = ("income", "expense", "exchange", "other")
 KIND = "monthly_spending_increase"
 UNUSUAL = "unusual_spending"
@@ -160,7 +176,7 @@ def movement(raw, first, last):
         raise ValueError("Invalid transaction values.")
     day = date.fromisoformat(raw["date"])
     if (day.isoformat() != raw["date"] or not first.date() <= day <= last.date() or not KEY.fullmatch(raw["id"])
-            or raw["direction"] not in DIRECTIONS or raw["category"] not in CATEGORIES):
+            or raw["direction"] not in DIRECTIONS or raw["category"] not in CATEGORY_LABELS):
         raise ValueError("Invalid transaction.")
     occurred = instant(raw["occurred_at"]) if "occurred_at" in raw else None
     if occurred and (occurred.date() != day or not first <= occurred <= last):

@@ -68,7 +68,7 @@ def main():
         report = ask("¿Cuánto gasté este mes?", "monthly_spending", {"language": "es"})
         assert "USDT" in report and "Gastos" in report
         anomalies = ask("Anything unusual this month?", "spending_anomalies", {"language": "en"})
-        assert "shopping" in anomalies and "Unusual spending" in anomalies
+        assert " · Shopping · " in anomalies and "Unusual spending" in anomalies
         draft = ask("Guarda mi factura mensual de energía por 70 COP", "prepare_obligation",
                     {"label": "energía", "amount": "70", "currency": "COP", "recurrence": "monthly", "due_date": None, "language": "es"})
         assert "70" in draft, draft

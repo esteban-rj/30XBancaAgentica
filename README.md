@@ -1,4 +1,6 @@
-# BELOCITO 🐷
+<img src="banking/static/belocito-logo.png" alt="BELOCITO, a violet robot with a mint smile" width="120" height="120">
+
+# BELOCITO
 
 **Your money, in your own words.** Send a message or a voice note. Ask what you have, remember what you owe, or decide what to do with your next deposit.
 
@@ -6,7 +8,7 @@
 
 ## Know what you can spend
 
-Ask “How much bitcoin do I have?” or look up a balance in your own words. Open Transactions to browse movements by currency, Obligations to see what you owe, or Anomalies to see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
+Ask for a spending report in Spanish or English, by text or voice. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
 
 ## Make your own money rules
 

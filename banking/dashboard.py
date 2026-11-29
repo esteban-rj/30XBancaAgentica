@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from gateway.analytics import dashboard_snapshot, month_start
+from gateway.analytics import CATEGORY_LABELS, dashboard_snapshot, month_start
 from gateway.channel import conversation_session
 from gateway.telegram_channel import TelegramChannel
 
@@ -94,7 +94,8 @@ class OwnerDashboard:
                 "connected": bool(account and account.connector), "as_of": None, "report_date": report_day.isoformat(),
                 "report_months": months, "has_coverage": False, "has_comparison": False,
                 "transactions": [],
-                "monthly": [], "categories": [], "daily": [], "anomalies": [], "skills": [], "obligations": []}
+                "monthly": [], "categories": [], "daily": [], "anomalies": [], "skills": [], "obligations": [],
+                "category_labels": CATEGORY_LABELS}
         if account is not None:
             data["obligations"] = saved_obligations(self.memory, account.profile)
             if account.connector:

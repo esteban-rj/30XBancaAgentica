@@ -12,7 +12,8 @@ from pathlib import Path
 
 from banking.balance_data import SYMBOL, normalize_balances
 from banking.belo import LOCAL_BALANCE_TOOLS
-from .belocito_memory import (FinancialMemory, MUTATIONS, OBLIGATION_DRAFT, SCHEMAS, UnverifiedObligation,
+from .analytics import CATEGORY_LABELS
+from .belocito_memory import (FinancialMemory, MONTHS, MUTATIONS, OBLIGATION_DRAFT, SCHEMAS, UnverifiedObligation,
                               allowed_memory_writes, english_request, obligation)
 from .hermes_intent_service import distinct_fields
 from .intent import OPAQUE, REFERENCE_ALIAS, SECRET, STAGING_COLLECTION_SCHEME
@@ -53,12 +54,29 @@ def architecture_contract():
 
 def spending_display(name, report, language):
     english = language == "en"
+
+    def category_name(row):
+        labels = CATEGORY_LABELS.get(row["category"], CATEGORY_LABELS["other"])
+        return labels["en" if english else "es"]
+
+    def number(value):
+        formatted = format(Decimal(value), ",f")
+        return formatted if english else formatted.translate(str.maketrans(".,", ",."))
+
+    def report_date(value):
+        year, month, *days = value.split("-")
+        es, en = MONTHS[int(month) - 1]
+        if days:
+            day = int(days[0])
+            return f"{en.title()} {day}, {year}" if english else f"{day} de {es} de {year}"
+        return f"{en.title()} {year}" if english else f"{es} de {year}"
+
     if not report["as_of"]:
         return ("Your transaction history is still syncing." if english
                 else "Tu historial de movimientos todavía se está sincronizando.")
-    period = report["period"]
+    period = report_date(report["period"])
     if name == "monthly_spending":
-        previous = report["previous_period"]
+        previous = report_date(report["previous_period"])
         comparison = report["previous_available"]
         lines = [("Spending · " if english else "Gastos · ") + period]
         if comparison:
@@ -68,23 +86,23 @@ def spending_display(name, report, language):
                          "El historial importado no incluye el mes anterior.")
         for row in report["monthly"]:
             delta = row["change_percent"]
-            change = f" ({delta}%)" if delta is not None else ""
-            prior = f" / {row['previous']}{change}" if comparison else ""
-            lines.append(f"{row['currency']} · {row['current']}{prior}")
+            change = f" ({number(delta)}%)" if delta is not None else ""
+            prior = f" / {number(row['previous'])}{change}" if comparison else ""
+            lines.append(f"{row['currency']} · {number(row['current'])}{prior}")
         if not report["monthly"]:
             lines.append("No expenses recorded for this period." if english else "Sin gastos registrados en este período.")
         elif report["categories"]:
             lines.append("By category" if english else "Por categoría")
             for row in report["categories"][:12]:
-                lines.append(f"{row['category']} · {row['amount']} {row['currency']}")
+                lines.append(f"{category_name(row)} · {number(row['amount'])} {row['currency']}")
     else:
         lines = [f"Unusual spending · {period}" if english else f"Gastos inusuales · {period}"]
         if not report["anomalies"]:
             lines.append("No expenses exceeded the threshold in categories with enough history." if english else
                          "Ningún gasto superó el umbral en las categorías con historial suficiente.")
         for row in report["anomalies"][:12]:
-            lines.append(f"{row['date']} · {row['category']} · {row['amount']} {row['currency']}")
-    lines.append(("Last sync · " if english else "Última sincronización · ") + report["as_of"])
+            lines.append(f"{report_date(row['date'])} · {category_name(row)} · {number(row['amount'])} {row['currency']}")
+    lines.append(("Last sync · " if english else "Última sincronización · ") + report_date(report["as_of"]))
     return "\n".join(lines)
 
 

@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from banking.staging_ledger import StagingLedger, binding_for
 from banking.staging_provider import StagingProvider
+from gateway import analytics
 from gateway.belocito import respond
 from gateway.conversation import RecentConversation
 from gateway.intent import REFERENCE_ALIAS, prepare_message
@@ -71,10 +73,48 @@ class StagingChatLinksTests(unittest.TestCase):
             yield event(self.model_reply, "stop")
 
     def send(self, text):
+        return self.deliver("text", {"body": text})
+
+    def deliver(self, kind, payload):
         self.turn_number += 1
-        self.chat.handle({"id": f"telegram:4040:90001:{self.turn_number}", "from": "90001", "type": "text",
-                          "text": {"body": text}})
+        self.chat.handle({"id": f"telegram:4040:90001:{self.turn_number}", "from": "90001", "type": kind, kind: payload})
         return self.api.send.call_args.args[1]
+
+    def test_text_and_voice_deliver_localized_spending_categories(self):
+        with self.ledger.transaction() as state:
+            profile = state.binding["agent_profile"]
+        self.assertTrue(analytics.sync_history(analytics.database_path(), profile, binding_for("luna"), page_budget=40))
+        last_month = analytics.month_start(datetime.now(timezone.utc), -1).strftime("%Y-%m")
+        self.chat.transcriber = Mock()
+        self.api.audio.return_value = b"synthetic voice note"
+
+        def ask_by_text_and_voice(question):
+            written = self.send(question)
+            self.chat.transcriber.transcribe.return_value = question
+            spoken = self.deliver("audio", {"id": "synthetic-note", "mime_type": "audio/ogg"})
+            self.chat.transcriber.transcribe.assert_called_with(self.api.audio.return_value)
+            self.assertEqual(spoken, written)
+            return written
+
+        for language, monthly, unusual, categories, shopping in (
+            ("es", "Muéstrame mis gastos del mes pasado", "¿Qué gastos inusuales tuve este mes?",
+             ("Alimentación", "Vivienda", "Ocio", "Compras", "Transporte", "Servicios públicos"), "Compras"),
+            ("en", "Show my spending last month", "Which expenses were unusual this month?",
+             ("Food & groceries", "Housing", "Leisure", "Shopping", "Transport", "Utilities"), "Shopping"),
+        ):
+            with self.subTest(language=language):
+                self.use_tool = ("monthly_spending", {"language": language, "month": last_month})
+                report = ask_by_text_and_voice(monthly)
+                for category in categories:
+                    self.assertRegex(report, rf"(?m)^{category} · [\d.,]+ USDT$")
+                self.assertNotIn("\nfood ·", report)
+                self.use_tool = ("spending_anomalies", {"language": language})
+                report = ask_by_text_and_voice(unusual)
+                expected_amount = "1.500" if language == "es" else "1,500"
+                self.assertIn(f" · {shopping} · {expected_amount} USDT", report)
+                self.assertNotIn(" · shopping · ", report)
+                self.assertNotIn("1500 USDT", json.dumps(self.model_turns))
+                self.assertNotIn(f"{expected_amount} USDT", json.dumps(self.model_turns))
 
     def test_app_generated_collection_links_survive_gateway_without_model_disclosure(self):
         self.use_tool = ("belo_create_collection_link", {"amount": "19", "currency": "USDT"})

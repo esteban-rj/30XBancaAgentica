@@ -79,7 +79,7 @@ class StagingDashboardFixture(unittest.TestCase):
         self.assertIn("HttpOnly; SameSite=Strict", cookie)
         return {"Cookie": cookie.split(";", 1)[0]}, session["csrf"]
 
-    def seed(self):
+    def seed(self, *, extra_movements=()):
         self.connect(CONNECTOR)
         with self.ledger.transaction() as state:
             generation = state.binding["generation"]
@@ -96,7 +96,7 @@ class StagingDashboardFixture(unittest.TestCase):
         prior = [movement(index, month_start(today, -index + 2), 20 + index) for index in range(3, 6)]
         with patch.dict("os.environ", {"BANK_ENVIRONMENT": "staging"}):
             for profile, connector, history, percent in (
-                (self.profile, CONNECTOR, current + prior, 15),
+                (self.profile, CONNECTOR, [*current, *prior, *extra_movements], 15),
                 (OTHER_PROFILE, CONNECTOR, [movement(4, today, 111)], 70),
                 (self.profile, OTHER_CONNECTOR, [movement(5, today, 222)], 90),
             ):
