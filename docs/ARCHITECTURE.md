@@ -320,7 +320,7 @@ Monthly spending answers lead with the requested total or comparison and offer a
 
 When no original currency is specified, weekly and monthly summaries use USD. The local report converts settled expenses using historical reference rates for the date of each movement. The requests to rate providers contain asset codes and dates. Fiat uses Frankfurter rates and supported crypto uses Kraken daily closes. The summary reports unavailable currencies when a full conversion is unavailable. Explicit original-currency requests retain that denomination. Alerts stay scoped to their saved rules. [Frankfurter](https://frankfurter.dev/) · [Kraken daily prices](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
 
-Ask **“¿Cuánto gastaremos el próximo mes?”** for a forecast by original currency. The forecast takes the median of each currency's monthly expense totals over the previous three complete months. It uses the linked account's settled history, with bills and recurring charges included in the monthly totals. Beli asks for more history when coverage is insufficient. The separate recurring-charge demo forecasts timing and amounts by merchant.
+Ask **“¿Cuánto gastaremos el próximo mes?”** for a forecast in USD. Beli converts settled expenses at their historical rates, sums all currencies for each of the last three complete months and returns the median of the three monthly totals. When the person names a currency, the forecast uses settled expenses paid in that currency. Bills and recurring charges count in the monthly totals. Beli explains when transaction history or validated rates are insufficient for the estimate. The separate recurring-charge demo forecasts timing and amounts by merchant.
 
 Monthly spending and anomaly reports use the reply language selected by Hermes for the current message or transcript. The chat and dashboard share Spanish and English category labels. The ledger groups movements by stable category codes and keeps each amount in its original currency.
 
@@ -411,7 +411,7 @@ The historical register below includes previous owner acceptance observations fr
 | IT-57 | Preserve saved obligations while adding fictional subscriptions and phone bills and show their named charges across twelve complete months | 🟢 DONE |
 | IT-58 | Default typed and transcribed requests to text, opt into voice for the current request and speak rounded comparisons with synthetic delivery | 🟢 DONE |
 | IT-59 | Combine weekly and monthly settled expenses in USD from dated rates and retain explicitly requested currencies using synthetic accounts | 🟢 DONE |
-| IT-60 | Estimate next month's spending by currency from three complete months of scoped synthetic history | 🟢 DONE |
+| IT-60 | Estimate next month's spending in USD by default and in an explicitly requested currency using three complete months of scoped synthetic history | 🟢 DONE |
 
 ## Fixes
 

@@ -197,6 +197,8 @@ def forecast_display(report, language, unit, *, voice=False):
     if not report["as_of"]:
         return ("I need three complete months of spending history to make an estimate." if english else
                 "Necesito tres meses completos de historial de gastos para hacer una estimación.")
+    if report.get("fx_missing"):
+        return unavailable_usd_rates(report["fx_missing"], english)
     estimates = [row for row in report["estimates"] if unit is None or row["currency"] == unit]
     if not estimates:
         currency = f" in {unit}" if unit and english else f" en {unit}" if unit else ""
@@ -315,7 +317,8 @@ condition using only the stated terms. Ask one question if details are missing. 
 Use monthly_spending for settled monthly expenses or comparisons. Pass the requested month, reply language, category and
 currency only when explicitly requested. An omitted currency gives an aggregate in US dollars. For subscriptions use category
 subscriptions. Keep monthly spending short by default and offer a breakdown. Use next_month_forecast when asked how much
-the person might spend next calendar month. Describe a forecast as an estimate based on settled history.
+the person might spend next calendar month. Omit currency for the USD forecast across all spending. Describe a forecast
+as an estimate based on settled history.
 Use the anomaly tool for unusual expenses.
 For a comparison between this week and last week, use weekly_spending if offered. Use its exact result. If weekly
 spending history is unavailable, ask for comparable totals. Use a currency argument only when stated by the person.

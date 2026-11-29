@@ -11,7 +11,7 @@
 
 ## Know what you can spend
 
-Ask about your spending in Spanish or English, by text or voice. Beli gives a short answer and offers to break it down. When you leave the currency open, Beli gives you a total in US dollars using historical rates. Ask **“¿Cuánto gastaremos el próximo mes?”** for an estimate based on your last three complete months. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
+Ask about your spending in Spanish or English, by text or voice. Beli gives a short answer and offers to break it down. When you leave the currency open, Beli gives you a total in US dollars using historical rates. Ask **“¿Cuánto gastaremos el próximo mes?”** for a combined estimate in US dollars based on your last three complete months. Name a currency to forecast expenses paid in that currency. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
 
 ## See how your currencies moved
 

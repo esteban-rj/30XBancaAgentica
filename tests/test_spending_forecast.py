@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -37,8 +38,8 @@ class SpendingForecastTests(unittest.TestCase):
         return analytics.sync_history(self.path, PROFILE, binding, now=now,
                                       fetch=lambda *_: {"transactions": rows, "next": None})
 
-    def forecast(self, *, profile=PROFILE, binding=BINDING, today=TODAY):
-        return next_month_forecast(self.path, profile, binding, today=today)
+    def forecast(self, *, profile=PROFILE, binding=BINDING, today=TODAY, **options):
+        return next_month_forecast(self.path, profile, binding, today=today, **options)
 
     def test_median_uses_complete_month_totals_and_preserves_currency_and_precision(self):
         rows = [movement("2025-09-30", "1"), movement("2025-10-01", "8.123456789"),
@@ -55,6 +56,33 @@ class SpendingForecastTests(unittest.TestCase):
                                                         {"currency": "USD", "amount": "10.123456789"}]})
         self.assertEqual(self.forecast(binding=OTHER)["estimates"], [{"currency": "USD", "amount": "2000"}])
         self.assertEqual(self.forecast(profile=OTHER)["history_months"], 0)
+
+    def test_usd_forecast_converts_by_date_and_uses_median_of_combined_month_totals(self):
+        rows = [movement("2025-09-30", "1000", "EUR"), movement("2025-10-01", "100.004"),
+                movement("2025-10-01", "3980", "COP"), movement("2025-10-31", "10", "COP"),
+                movement("2025-11-07", "0.01"), movement("2025-11-07", "400000", "COP"),
+                movement("2025-12-06", "1"), movement("2025-12-06", "8000", "COP"),
+                movement("2025-11-14", "1000", "BRL", direction="income"),
+                movement("2026-01-01", "999", "ARS")]
+        self.assertTrue(self.sync(rows))
+        self.assertTrue(self.sync([movement("2025-10-20", "5000", "BTC")], binding=OTHER))
+        quotes = {"2025-10-01": Decimal(4000), "2025-10-31": Decimal(2000),
+                  "2025-11-07": Decimal(2000), "2025-12-06": Decimal(4000)}
+        with patch("gateway.spending_usd.historical_rates", return_value={"COP": quotes}) as lookup:
+            self.assertEqual(self.forecast(in_usd=True),
+                             {"period": "2026-02", "as_of": "2025-12-31", "history_months": 3,
+                              "estimates": [{"currency": "USD", "amount": "101.00"}]})
+            lookup.assert_called_once_with({"COP": set(quotes)})
+
+    def test_usd_forecast_requires_verification_for_every_settled_expense(self):
+        rows = [movement("2025-10-01", "30"), movement("2025-10-01", "10", "USDT"),
+                movement("2025-11-07", "40"), movement("2025-12-06", "50"), movement("2025-12-06", "7", "EUR")]
+        self.assertTrue(self.sync(rows))
+        with patch("gateway.spending_usd.historical_rates", return_value={
+                "USDT": {"2025-10-03": Decimal("0.99")}, "EUR": {"2025-11-28": Decimal("0.94")}}):
+            self.assertEqual(self.forecast(in_usd=True),
+                             {"period": "2026-02", "as_of": "2025-12-31", "history_months": 3,
+                              "estimates": [], "fx_missing": ["EUR", "USDT"]})
 
     def test_missing_partial_and_stale_imports_never_become_zero_forecasts(self):
         empty = {"period": "2026-02", "as_of": None, "history_months": 0, "estimates": []}

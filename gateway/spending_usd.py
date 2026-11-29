@@ -119,40 +119,46 @@ def observed_rates(days, history):
     return result
 
 
-def usd_spending(current, previous):
-    periods = tuple([dict(row) for row in period] for period in (current, previous))
+def convert_expense_periods(periods):
+    periods = tuple([dict(row) for row in period] for period in periods)
     days = defaultdict(set)
     for period in periods:
         for row in period:
             if row["currency"] != "USD":
                 days[row["currency"]].add(row["date"])
     history = historical_rates(days)
-    totals, categories, missing = [Decimal(0), Decimal(0)], defaultdict(Decimal), [set(), set()]
-    converted = False
+    converted = []
     with localcontext(prec=80, rounding=ROUND_HALF_UP):
         rates = observed_rates(days, history)
-        for index, period in enumerate(periods):
+        for period in periods:
+            total, categories, missing = Decimal(0), defaultdict(Decimal), set()
             for row in period:
                 code = row["currency"]
                 rate = Decimal(1) if code == "USD" else rates.get((code, row["date"]))
                 if rate is None:
-                    missing[index].add(code)
+                    missing.add(code)
                     continue
-                converted = True
                 amount = Decimal(row["amount"])
                 value = amount * rate if code in KRAKEN_PAIRS else amount / rate
-                totals[index] += value
-                if index == 0:
-                    categories[row.get("category") or "other"] += value
-        current_total, previous_total = totals
-        missing_codes = missing[0] | missing[1]
+                total += value
+                categories[row.get("category") or "other"] += value
+            converted.append((total, categories, missing))
+    return converted
+
+
+def usd_spending(current, previous):
+    (current_total, categories, current_missing), (previous_total, previous_categories, previous_missing) = (
+        convert_expense_periods((current, previous))
+    )
+    missing_codes = current_missing | previous_missing
+    with localcontext(prec=80, rounding=ROUND_HALF_UP):
         percent = ((current_total - previous_total) / previous_total * 100) if previous_total and not missing_codes else None
         monthly = [{"currency": "USD", "current": format(current_total, ".2f"),
                     "previous": format(previous_total, ".2f"),
-                    "change_percent": None if percent is None else format(percent, ".2f")}] if converted else []
+                    "change_percent": None if percent is None else format(percent, ".2f")}] if categories or previous_categories else []
         return {"monthly": monthly, "fx_missing": sorted(missing_codes),
                 "change_percent_precise": None if percent is None else format(percent, "f"),
-                "fx_missing_current": sorted(missing[0]), "fx_missing_previous": sorted(missing[1]),
+                "fx_missing_current": sorted(current_missing), "fx_missing_previous": sorted(previous_missing),
                 "categories": [{"category": category, "currency": "USD", "amount": format(amount, ".2f")}
                                for category, amount in sorted(categories.items())]}
 

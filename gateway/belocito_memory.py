@@ -190,7 +190,8 @@ MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2]
 ANALYTICS_CATALOG = (
     descriptor("next_month_forecast", "Estimate the total spending for next calendar month from three complete months "
                "of settled expenses. Use for expected personal spending next month. Include a currency only if the person "
-               "requests that original currency.", {"language": MONTH_FIELDS["language"],
+               "requests that original currency. Omit currency to aggregate all expenses in USD.",
+               {"language": MONTH_FIELDS["language"],
                 "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}, ("language",)),
     descriptor("monthly_spending", "Summarize settled monthly expenses or compare with the previous calendar month. "
                "Supply a spending category when the person requests one. Use subscriptions for subscription charges, "
@@ -353,7 +354,7 @@ class FinancialMemory:
             if args["language"] not in ("es", "en") or "currency" in args and (
                     not isinstance(args["currency"], str) or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"])):
                 raise ValueError("Invalid spending forecast request.")
-            return next_month_forecast(path, self.profile, self.binding)
+            return next_month_forecast(path, self.profile, self.binding, in_usd="currency" not in args)
         if name in ("monthly_spending", "spending_anomalies"):
             if "month" in args:
                 analytics.check_month(args["month"])

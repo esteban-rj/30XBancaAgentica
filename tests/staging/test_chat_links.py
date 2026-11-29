@@ -1,8 +1,9 @@
 import json
 import unittest
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -153,19 +154,54 @@ class StagingChatLinksTests(unittest.TestCase):
             self.use_tool = ("monthly_spending", args)
             self.assertIn("Me faltan tasas verificadas de COP, USDT", self.send("¿Cuánto gasté el mes pasado?"))
 
-    def test_next_month_forecast_is_grounded_in_the_linked_history(self):
+    def test_next_month_forecast_defaults_to_usd_and_preserves_explicit_currency(self):
         with self.ledger.transaction() as state:
             profile = state.binding["agent_profile"]
-        self.use_tool = ("next_month_forecast", {"language": "es"})
+        path = analytics.database_path()
+        binding = binding_for("luna")
+        args = {"language": "es"}
+        self.use_tool = ("next_month_forecast", args)
         question = "¿Cuánto gastaremos el próximo mes?"
-        self.assertIn("Necesito tres meses completos", self.send(question))
-        self.assertTrue(analytics.sync_history(analytics.database_path(), profile, binding_for("luna"), page_budget=40))
-        answer = self.send(question)
-        self.assertIn("estimo un gasto de", answer)
-        self.assertIn("COP", answer)
-        self.assertIn("USDT", answer)
-        self.assertIn("tres últimos meses completos", answer)
-        self.assertEqual(len(self.model_turns), 2)
+        cop_per_usd, usd_per_usdt = Decimal("4000"), Decimal("0.98")
+
+        def rates(days):
+            self.assertEqual(days.keys(), {"COP", "USDT"})
+            return {code: dict.fromkeys(dates, cop_per_usd if code == "COP" else usd_per_usdt)
+                    for code, dates in days.items()}
+
+        with patch("gateway.spending_usd.historical_rates", side_effect=rates) as lookup:
+            self.assertIn("Necesito tres meses completos", self.send(question))
+            lookup.assert_not_called()
+            self.assertTrue(analytics.sync_history(path, profile, binding, page_budget=40))
+            today = datetime.now(analytics.BOGOTA).date()
+            months = [analytics.month_start(today, offset).strftime("%Y-%m") for offset in (-3, -2, -1)]
+            totals = []
+            for month in months:
+                rows = analytics.dashboard_snapshot(path, profile, binding, month=month)["monthly"]
+                totals.append({row["currency"]: Decimal(row["current"]) for row in rows})
+            converted = median(month["COP"] / cop_per_usd + month["USDT"] * usd_per_usdt for month in totals)
+            expected_usd = format(converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",f")
+            expected_cop = format(median(month["COP"] for month in totals).normalize(), ",f")
+            spanish = str.maketrans(".,", ",.")
+
+            answer = self.send(question)
+            self.assertIn(f"estimo un gasto de {expected_usd.translate(spanish)} USD", answer)
+            self.assertNotIn("COP", answer)
+            self.assertNotIn("USDT", answer)
+            self.assertIn("tres últimos meses completos", answer)
+
+            self.use_tool = ("next_month_forecast", {**args, "currency": "COP"})
+            answer = self.send("¿Cuánto gastaremos en pesos colombianos el próximo mes?")
+            self.assertIn(f"estimo un gasto de {expected_cop.translate(spanish)} COP", answer)
+            self.assertNotIn("USD", answer)
+            lookup.assert_called_once()
+
+        self.use_tool = ("next_month_forecast", args)
+        with patch("gateway.spending_usd.historical_rates", side_effect=lambda days: {code: {} for code in days}):
+            answer = self.send(question)
+        self.assertIn("Me faltan tasas verificadas de COP, USDT", answer)
+        self.assertNotIn("estimo un gasto de", answer)
+        self.assertEqual(len(self.model_turns), 4)
 
     def test_market_comparison_defaults_to_text_and_speaks_a_rounded_summary_when_requested(self):
         self.chat.transcriber = Mock()
