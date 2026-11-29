@@ -1,6 +1,7 @@
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -78,7 +79,8 @@ class StagingChatLinksTests(unittest.TestCase):
     def deliver(self, kind, payload):
         self.turn_number += 1
         self.chat.handle({"id": f"telegram:4040:90001:{self.turn_number}", "from": "90001", "type": kind, kind: payload})
-        return self.api.send.call_args.args[1]
+        if self.api.send.call_args:
+            return self.api.send.call_args.args[1]
 
     def test_text_and_voice_deliver_localized_spending_categories(self):
         with self.ledger.transaction() as state:
@@ -115,6 +117,50 @@ class StagingChatLinksTests(unittest.TestCase):
                 self.assertNotIn(" · shopping · ", report)
                 self.assertNotIn("1500 USDT", json.dumps(self.model_turns))
                 self.assertNotIn(f"{expected_amount} USDT", json.dumps(self.model_turns))
+
+    def test_market_comparison_defaults_to_text_and_speaks_a_rounded_summary_when_requested(self):
+        self.chat.transcriber = Mock()
+        self.api.audio.return_value = b"synthetic voice note"
+        self.chat.speaker = Mock()
+        self.chat.speaker.synthesize.return_value = b"OggS synthetic reply"
+        self.use_tool = ("get_market_reference", {"base": "ARS", "quote": "USD", "period": "1m", "language": "es"})
+        question = "¿Cómo cambió el peso argentino frente al dólar en el último mes?"
+        voice_note = {"id": "synthetic-note", "mime_type": "audio/ogg"}
+        observations = [(date(2026, 11, 27), Decimal("0.000968")),
+                        (date(2026, 10, 27), Decimal("0.001"))]
+
+        def report_read(provider, base, quote, day):
+            self.assertEqual((base, quote), ("ARS", "USD"))
+            return observations[1 if day.month == 10 else 0]
+
+        with patch("gateway.market.market_today", return_value=date(2026, 11, 27)), patch(
+            "gateway.market.read_rate", side_effect=report_read,
+        ):
+            written = self.send(question)
+            self.chat.transcriber.transcribe.return_value = question
+            self.assertEqual(self.deliver("audio", voice_note), written)
+            self.assertIn("-3.20%", written)
+            self.chat.speaker.synthesize.assert_not_called()
+            self.api.send_voice.assert_not_called()
+
+            voice_request = question + " Respóndeme en voz."
+            for kind, payload in (("text", {"body": voice_request}), ("audio", voice_note)):
+                with self.subTest(kind=kind):
+                    self.api.send.reset_mock()
+                    self.api.send_voice.reset_mock()
+                    self.chat.speaker.synthesize.reset_mock()
+                    self.chat.transcriber.transcribe.return_value = voice_request
+                    self.deliver(kind, payload)
+                    self.api.send.assert_not_called()
+                    self.api.send_voice.assert_called_once_with("90001", b"OggS synthetic reply")
+                    self.chat.speaker.synthesize.assert_called_once()
+                    speech = self.chat.speaker.synthesize.call_args.args[0]
+                    self.assertIn("peso argentino", speech)
+                    self.assertIn("cayó", speech)
+                    self.assertIn("3 por ciento", speech)
+                    self.assertTrue(speech.endswith("¿Quieres el desglose?"))
+                    self.assertNotIn("3.20", speech)
+                    self.assertNotIn("0.000968", speech)
 
     def test_vault_selection_leads_to_owner_review_after_an_explicit_quote_request(self):
         new_vault = self.luna.call("belo_preview_create_vault", {"name": "Respaldo", "currency": "USDT"}, "c" * 64)

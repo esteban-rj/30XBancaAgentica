@@ -11,7 +11,7 @@ Beli puts your belo account a message away. Ask for a balance, keep track of bil
 - **Give a deposit a purpose.** Set aside a share of a new deposit in a savings vault you choose.
 - **Follow your currencies.** See how your currencies moved against the dollar over the past month, right from the dashboard.
 - **Plan for the next bill.** Save the bills you pay every month. Try the sample household to see how Beli estimates a recurring charge.
-- **Talk it through.** When spoken replies are enabled, send a voice note and hear a short answer in a Colombian voice.
+- **Talk it through.** Ask **“Respóndeme en voz”** to hear a short answer in a Colombian voice when spoken replies are enabled. You can ask for the breakdown if you want the details.
 
 Send **`/beli`** in your paired Telegram chat to see Beli in 3D.
 

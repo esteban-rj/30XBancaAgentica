@@ -314,7 +314,7 @@ class TelegramChannelTests(unittest.TestCase):
         self.stt.transcribe.assert_not_called()
         self.agent.respond.assert_not_called()
 
-    def test_paired_voice_sends_audio_once_and_falls_back_to_text(self):
+    def test_paired_voice_defaults_to_text_and_explicit_requests_fall_back_to_text(self):
         self.telegram.speaker = speaker = Mock()
         speaker.synthesize.return_value = b"OggS demo"
         self.stt.transcribe.return_value = "¿Qué necesito pagar?"
@@ -325,16 +325,25 @@ class TelegramChannelTests(unittest.TestCase):
         self.api.send.reset_mock()
         message = self.event(11, voice="synthetic-note")
         self.telegram.handle(message)
+        self.api.send.assert_called_once_with(self.user, self.agent.respond.return_value)
+        self.assertNotIn("voice", self.agent.respond.call_args.kwargs)
+        speaker.synthesize.assert_not_called()
+        self.api.send.reset_mock()
+        self.stt.transcribe.return_value = "¿Qué necesito pagar? Respóndeme con un audio."
+        message = self.event(12, voice="synthetic-note")
+        self.telegram.handle(message)
         self.telegram.handle(message)
         self.api.send_voice.assert_called_once_with(self.user, b"OggS demo")
         self.api.send.assert_not_called()
         speaker.synthesize.assert_called_once_with(self.agent.respond.return_value)
         self.assertTrue(self.agent.respond.call_args.kwargs["voice"])
         self.api.send_voice.side_effect = TelegramError("sendVoice", status=403, permanent=True)
-        self.telegram.handle(self.event(12, voice="synthetic-note-two"))
+        self.text("¿Qué necesito pagar? ¿Puedes responder en una nota de voz?", 13)
         self.api.send.assert_called_once_with(self.user, self.agent.respond.return_value)
+        self.assertTrue(self.agent.respond.call_args.kwargs["voice"])
+        self.assertEqual(self.api.send_voice.call_count, 2)
         self.telegram.unlink()
-        self.telegram.handle(self.event(13, voice="unlinked"))
+        self.telegram.handle(self.event(14, voice="unlinked"))
         self.assertEqual(self.stt.transcribe.call_count, 2)
         self.assertEqual(speaker.synthesize.call_count, 2)
 
@@ -342,7 +351,7 @@ class TelegramChannelTests(unittest.TestCase):
         self.pair()
         self.api.send.reset_mock()
         self.telegram.speaker = speaker = Mock()
-        self.stt.transcribe.return_value = "Revisa la operación de prueba."
+        self.stt.transcribe.return_value = "Revisa la operación de prueba. Respóndeme por audio."
         operation = "12345678-1234-4234-8234-123456789abc"
         links = ("http://127.0.0.1:18080/belo/approve/" + operation, "belo-staging://collect/" + operation)
         with patch.dict("os.environ", {"BANK_ENVIRONMENT": "staging"}):

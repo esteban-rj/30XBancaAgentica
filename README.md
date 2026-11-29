@@ -5,7 +5,7 @@
 
 # Beli
 
-**Your money, in your own words.** Send a message or a voice note. Ask what you have, remember what you owe, or choose how much of your next deposit to save. Enable spoken replies to hear a short answer in a Colombian voice.
+**Your money, in your own words.** Send a message or a voice note. Ask what you have, remember what you owe, or choose how much of your next deposit to save. Beli replies in text. Say **“Respóndeme en voz”** with your question for a short answer in a Colombian voice when spoken replies are enabled.
 
 ![Beli's account overview with fictional transactions and spending insights](docs/media/account-overview.webp)
 

@@ -87,8 +87,8 @@ flowchart TB
 | Public webhook | The tunnel exposes the exact webhook path. Meta verifies it with a challenge. The gateway authenticates deliveries with the Meta app secret before processing sender commands. |
 | Mac owner | The browser opens the owner UI on loopback. The local owner key opens an HttpOnly session. Owner actions require its CSRF token. |
 | Owner approval | The owner service checks the phone binding and exact provider quote, then records an authenticated decision. |
-| WhatsApp and voice | The gateway checks the phone binding before downloading a voice note. If spoken replies are enabled, the gateway can send transcribed requests a short audio reply. Approval links use text. |
-| Telegram and voice | The gateway checks the paired private chat and current owner binding. It supports optional spoken replies and returns the 3D mascot for `/beli`. Staging configures its speech key separately. |
+| WhatsApp and voice | The gateway checks the phone binding before downloading a voice note. Text is the default for typed and transcribed requests. With synthesis configured, the gateway sends eligible replies as audio when the person asks for it. Approval links use text. |
+| Telegram and voice | The gateway checks the paired private chat and current owner binding. It uses the same text default and spoken reply opt-in as WhatsApp, and returns the 3D mascot for `/beli`. Staging configures its speech key separately. |
 | Dashboard currency performance | The signed-in owner's request reads only positive balance currency codes over the owner socket. The outbound rate request contains USD and dates. The owner service checks the binding again before returning the comparison. |
 | Hermes | Hermes loads the SOUL and offers Terra the tools available for the paired user. Terra writes the reply. Hermes inserts verified balance values on the Mac. User messages, transcripts and relevant obligation details can reach OpenAI. |
 | belo | OAuth returns to Mac loopback. In an expanded session, the connector keeps the grant in memory and maps the granted scopes to validated account reads and quotes for Hermes. The separate loopback owner UI checks the current phone binding, safeguards the reviewed quote and submits approved movements. |
@@ -193,7 +193,7 @@ sequenceDiagram
         C-->>H: Quote and pending reference
     end
     H-->>G: Final answer
-    G-->>W: Deliver text or an eligible spoken reply
+    G-->>W: Deliver text or requested eligible audio
 ```
 
 ### Read your belo balance from WhatsApp
@@ -322,7 +322,7 @@ Monthly spending and anomaly reports use the reply language selected by Hermes f
 
 The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. The production worker initially requests the current month and six preceding months. In staging it imports the current month and twelve preceding months, including a one-time expansion for existing stage histories. Imports resume partially completed pages and overlap windows for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart. Named recurring charges populate the synthetic statement and leave wallet balances available for approval demonstrations.
 
-With a completed recent synthetic import, the staging chat can compare spending over the same elapsed part of two weeks in Bogotá. Beli can give only the percentage in a spoken answer or break out the result by original currency when asked. Both weeks need comparable coverage. Live weekly spending remains pending verified history.
+With a completed recent synthetic import, the staging chat can compare spending over the same elapsed part of two weeks in Bogotá. Spoken summaries report the direction and an approximate whole percentage, or say the change was less than one percent. On request, Beli can break out the result by original currency. Both weeks need comparable coverage. Live weekly spending remains pending verified history.
 
 The monthly report compares the selected calendar month with the whole previous month in each original currency. The current month is month-to-date. Vault movements and swaps are excluded from spending. An outgoing transaction to an external destination can count as spending when its receipt does not identify the destination as another account of the same owner. With a zero previous total or missing prior history, the percentage is unavailable. An expense is unusual when it exceeds its category and currency's mean plus two population standard deviations across the preceding three months, using at least three observations. The earliest imported months can have a shorter baseline.
 

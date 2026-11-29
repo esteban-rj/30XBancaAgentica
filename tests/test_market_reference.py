@@ -97,6 +97,29 @@ class MarketReferenceTests(unittest.TestCase):
         self.assertEqual(msg.count("4000"), 1)
 
     @patch("gateway.market.urlopen")
+    def test_spoken_percent_preserves_direction_and_identifies_the_observed_period(self, network):
+        scenarios = [(0.009674, "cayó cerca de un 3 por ciento"), (0.010031, "subió menos del 1 por ciento"),
+                     (0.01, "se mantuvo estable")]
+        for end_rate, movement in scenarios:
+            with self.subTest(rate=end_rate):
+                network.side_effect = [response("2026-04-29", end_rate, "ARS", "USD"),
+                                       response("2026-03-30", 0.01, "ARS", "USD")]
+                reply = market_reference(terms("ARS", "USD", "1m"), spoken_summary=True)
+                self.assertEqual(reply, f"El peso argentino {movement} frente al dólar estadounidense "
+                                        "entre el 2026-03-30 y el 2026-04-29. ¿Quieres el desglose?")
+
+    @patch("gateway.market.urlopen")
+    def test_spoken_rate_keeps_exact_digits_and_date_without_a_fabricated_comparison(self, network):
+        network.return_value = response("2026-04-29", 0.00071561, "ARS", "USD")
+        reply = market_reference(terms("ARS", "USD"), spoken_summary=True)
+        self.assertIn("2026-04-29", reply)
+        self.assertIn("0,00071561 USD por cada ARS", reply)
+        network.side_effect = [response("2026-04-24", 4000), response("2026-04-24", 4000)]
+        reply = market_reference(terms(period="2026-04-25/2026-04-26"), spoken_summary=True)
+        self.assertIn("mismo dato publicado el 2026-04-24", reply)
+        self.assertNotIn("por ciento", reply)
+
+    @patch("gateway.market.urlopen")
     def test_invalid_or_unavailable_data_offers_chart_without_amounts(self, network):
         failures = [
             response("2026-04-01", 4321), response("2026-05-01", 4321), response("2026-04-30", 4321, quote="USD"),

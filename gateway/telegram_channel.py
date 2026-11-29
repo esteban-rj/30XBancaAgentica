@@ -4,7 +4,7 @@ import re
 import secrets
 from pathlib import Path
 
-from .channel import AgentReply, Channel, agent_delivery_marker, conversation_session
+from .channel import Channel, ConversationReply, agent_delivery_marker, conversation_session
 from .intent import CONTROL, STAGING_COLLECTION_REFERENCE
 from .telegram_transport import FILE_ID, TelegramError, positive_id
 
@@ -183,12 +183,14 @@ class TelegramChannel(Channel):
                         raise
                 state.delivery["reply"] = None
                 return
-            voice = reply is not None and event["type"] == "audio"
             if reply is None:
                 reply = self.private_reply(state, event, message_id, session, retry=True)
-            self.send_receipt(state, user_id, reply, voice=voice)
+            self.send_receipt(state, user_id, reply)
 
-    def send_receipt(self, state, user_id, reply, *, public_prompt=False, voice=False):
+    def send_receipt(self, state, user_id, reply, *, public_prompt=False):
+        voice = isinstance(reply, ConversationReply) and reply.voice
+        if isinstance(reply, ConversationReply):
+            reply = reply.text
         try:
             self.send_reply(user_id, reply, state.check, voice=voice)
         except TelegramError as error:
@@ -218,6 +220,4 @@ class TelegramChannel(Channel):
             return MAC_CONTROLS
         if self.agent is None:
             return "Beli no está disponible. Intenta más tarde."
-        reply = self.conversation_reply(state, state.binding["sender"], message_id, kind, content,
-                                        session=session, retry=retry)
-        return reply.text if isinstance(reply, AgentReply) else reply
+        return self.conversation_reply(state, state.binding["sender"], message_id, content, session=session, retry=retry)

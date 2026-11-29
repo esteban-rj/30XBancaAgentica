@@ -7,7 +7,7 @@ import wave
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from gateway.channel import Channel
+from gateway.channel import Channel, VOICE_TOPIC_ES
 from gateway.clients import WhatsApp
 from gateway.sol import SolSpeaker, SolTranscriber
 from gateway.store import Ledger
@@ -32,7 +32,7 @@ class VoiceReplyTests(unittest.TestCase):
             store = Ledger(Path(tmp) / "state")
             wa = Mock(spec_set=WhatsApp)
             speech = Mock()
-            speech.transcribe.return_value = "saldo"
+            speech.transcribe.return_value = "Saldo. Respóndeme en voz."
             speaker = Mock()
             channel = Channel(store, wa, speech, speaker)
             voice = {"from": SENDER, "id": "voice", "type": "audio", "audio": {"id": "15", "mime_type": "audio/ogg"}}
@@ -58,11 +58,12 @@ class VoiceReplyTests(unittest.TestCase):
             self.assertEqual(speaker.synthesize.call_count, 2)
             self.assertEqual(wa.send_voice.call_count, 2)
 
-    def test_paired_whatsapp_voice_uses_the_agent_reply_and_leaves_owner_links_in_text(self):
+    def test_paired_whatsapp_defaults_to_text_and_honors_voice_requests_from_text_and_transcripts(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Ledger(Path(tmp) / "state")
             wa, speech, speaker, agent = (Mock() for _ in range(4))
-            speech.transcribe.return_value = "¿Cómo cambió mi gasto esta semana?"
+            question = "¿Cómo cambió mi gasto esta semana?"
+            speech.transcribe.return_value = question
             speaker.synthesize.return_value = b"OggS demo"
             agent.respond.return_value = "✅ **Gastaste un 18,4 % menos.**"
             channel = Channel(store, wa, speech, speaker, agent=agent)
@@ -70,18 +71,61 @@ class VoiceReplyTests(unittest.TestCase):
             wa.send.reset_mock()
             voice = {"from": SENDER, "id": "voice", "type": "audio", "audio": {"id": "15", "mime_type": "audio/ogg"}}
             channel.handle(voice)
-            channel.handle(voice)
-            wa.send.assert_not_called()
-            wa.send_voice.assert_called_once_with(SENDER, b"OggS demo")
-            speaker.synthesize.assert_called_once_with("Gastaste un 18,4 % menos.")
-            self.assertTrue(agent.respond.call_args.kwargs["voice"])
+            wa.send.assert_called_once_with(SENDER, agent.respond.return_value)
+            wa.send_voice.assert_not_called()
+            self.assertNotIn("voice", agent.respond.call_args.kwargs)
+            wa.send.reset_mock()
+            requested = question + " Respóndeme en voz si puedes."
+            speech.transcribe.return_value = requested
+            for event in (dict(voice, id="requested"), text_message("typed", requested)):
+                with self.subTest(kind=event["type"]):
+                    wa.send_voice.reset_mock()
+                    speaker.synthesize.reset_mock()
+                    channel.handle(event)
+                    channel.handle(event)
+                    wa.send.assert_not_called()
+                    wa.send_voice.assert_called_once_with(SENDER, b"OggS demo")
+                    speaker.synthesize.assert_called_once_with("Gastaste un 18,4 % menos.")
+                    self.assertEqual(agent.respond.call_args.args[0], question)
+                    self.assertTrue(agent.respond.call_args.kwargs["voice"])
+            self.assertNotIn(b"Gastaste", store.path.read_bytes())
             agent.respond.return_value = "Revisa la cotización en la Mac.\nhttp://127.0.0.1:8080/belo/approve/12345678-1234-1234-1234-123456789abc"
             channel.handle(dict(voice, id="owner-link"))
             wa.send.assert_called_once_with(SENDER, agent.respond.return_value)
             speaker.synthesize.assert_called_once()
-            channel.handle(text_message("typed", "hola"))
-            self.assertNotIn("voice", agent.respond.call_args.kwargs)
             wa.send_voice.assert_called_once()
+
+    def test_reply_format_keeps_meaning_and_standalone_request_does_not_reuse_private_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Ledger(Path(tmp) / "state")
+            wa, speaker, agent = (Mock() for _ in range(3))
+            agent.respond.return_value = "Saldo USD 100."
+            channel = Channel(store, wa, speaker=speaker, agent=agent)
+            channel.handle(text_message("pair", "vincula " + store.invite(SENDER)))
+            cases = (
+                ("¿Escuchaste mi voz?", "¿Escuchaste mi voz?", False),
+                ("No apruebes ese pago. Respóndeme en voz.", "No apruebes ese pago.", True),
+                ("What is my balance? Please reply by voice if you can.", "What is my balance?", True),
+                ("¿Cuál es mi saldo? No me respondas en audio.", "¿Cuál es mi saldo?", False),
+                ("¿Cuál es mi saldo? Respóndeme por escrito, no en audio.", "¿Cuál es mi saldo?", False),
+                ("What is my balance? Please respond in text, not by voice.", "What is my balance?", False),
+                ("¿Cuál es mi saldo? Respóndeme en voz, no por escrito.", "¿Cuál es mi saldo?", True),
+            )
+            for index, (original, request, voice) in enumerate(cases):
+                with self.subTest(original=original):
+                    channel.handle(text_message(str(index), original))
+                    self.assertEqual(agent.respond.call_args.args[0], request)
+                    self.assertEqual(agent.respond.call_args.kwargs.get("voice", False), voice)
+
+            agent.respond.reset_mock()
+            speaker.synthesize.reset_mock()
+            channel.handle(text_message("format-only", "Beli, ¿me puedes contestar con una nota de voz?"))
+            agent.respond.assert_not_called()
+            speaker.synthesize.assert_called_once_with(VOICE_TOPIC_ES)
+            channel.speaker = None
+            channel.handle(text_message("no-speaker", "What is my balance? Send me a voice note."))
+            self.assertNotIn("voice", agent.respond.call_args.kwargs)
+            wa.send.assert_called_with(SENDER, agent.respond.return_value)
 
     def test_voice_selection_validates_demographics_and_respects_an_explicit_preset(self):
         client = Mock()

@@ -13,6 +13,7 @@ from pathlib import Path
 from banking.balance_data import SYMBOL, normalize_balances
 from banking.belo import LOCAL_BALANCE_TOOLS
 from .analytics import CATEGORY_LABELS
+from .spoken_numbers import spoken_percent
 from .weekly_spending import weekly_spending_display, weekly_spending_reply
 from .belocito_memory import (FinancialMemory, MONTHS, MUTATIONS, OBLIGATION_DRAFT, SCHEMAS, UnverifiedObligation,
                               allowed_memory_writes, english_request, obligation)
@@ -70,6 +71,7 @@ SPENDING_DETAIL_REPLY = re.compile(
     r"(?:el |the )?(?:desglose|detalle(?:s)?|breakdown|details))"
     r"(?:[, ]+(?:por favor|please))?[.!?…]*", re.I)
 SPENDING_CURRENCY = re.compile(r"(?:en |in )?([A-Z][A-Z0-9]{1,11})[.!?]?", re.ASCII)
+MARKET_DETAILS = re.compile(r"\b(?:fuentes?|sources?|fechas?|dates?|exact[oa]s?|exact|precis[oa]s?|decimales?|decimals?)\b", re.I)
 
 
 def category_label(category, language):
@@ -79,7 +81,7 @@ def category_label(category, language):
     return labels[language] if labels else category
 
 
-def spending_display(name, report, language, *, category=None, unit=None, details=False, compare=False):
+def spending_display(name, report, language, *, category=None, unit=None, details=False, compare=False, voice=False):
     english = language == "en"
 
     def number(value):
@@ -99,6 +101,18 @@ def spending_display(name, report, language, *, category=None, unit=None, detail
                 else "Tu historial de movimientos todavía se está sincronizando.")
     period = report_date(report["period"])
     if name == "spending_anomalies":
+        if voice and not details:
+            count = len(report["anomalies"])
+            if not count:
+                return (f"I found no unusually large expenses in {period} among categories with enough history." if english else
+                        f"En {period} no encontré gastos inusuales en las categorías con historial suficiente.")
+            if count == 1:
+                found = "one unusual expense" if english else "un gasto inusual"
+            else:
+                minimum = ("at least " if english else "al menos ") if count == 20 else ""
+                found = f"{minimum}{count} unusual expenses" if english else f"{minimum}{count} gastos inusuales"
+            return (f"I found {found} in {period}. Would you like the breakdown?" if english else
+                    f"Encontré {found} en {period}. ¿Quieres el desglose?")
         lines = [f"Unusual spending · {period}" if english else f"Gastos inusuales · {period}"]
         if not report["anomalies"]:
             lines.append("No expenses exceeded the threshold in categories with enough history." if english else
@@ -143,14 +157,18 @@ def spending_display(name, report, language, *, category=None, unit=None, detail
     change = row["change_percent"]
     if previous and change is not None:
         delta = Decimal(change)
+        if voice:
+            prior = Decimal(row["previous"])
+            delta = (Decimal(row["current"]) - prior) * 100 / prior
         if delta == 0:
             result = (f"{when} you spent the same{scope} as the previous month." if english else
                       f"{when} gastaste lo mismo{scope} que el mes pasado.")
         else:
             direction = ("more" if delta > 0 else "less") if english else ("más" if delta > 0 else "menos")
-            percent = number(abs(delta))
-            result = (f"{when} you spent {percent}% {direction}{scope} than the previous month." if english else
-                      f"{when} gastaste un {percent} % {direction}{scope} que el mes pasado.")
+            percent = spoken_percent(delta, english) if voice else (
+                f"{number(abs(delta))}%" if english else f"un {number(abs(delta))} %")
+            result = (f"{when} you spent {percent} {direction}{scope} than the previous month." if english else
+                      f"{when} gastaste {percent} {direction}{scope} que el mes pasado.")
     else:
         total = f"{number(row['current'])} {row['currency']}"
         result = f"{when} you spent {total}{scope}." if english else f"{when} gastaste {total}{scope}."
@@ -160,11 +178,11 @@ def spending_display(name, report, language, *, category=None, unit=None, detail
     return f"{result} {offer}"
 
 
-def monthly_spending_response(memory, args, *, compare, details):
+def monthly_spending_response(memory, args, *, compare, details, voice):
     report = memory.call("monthly_spending", args)
     return spending_display("monthly_spending", report, args.get("language", "es"),
                             category=args.get("category"), unit=args.get("currency"),
-                            details=details, compare=compare)
+                            details=details, compare=compare, voice=voice)
 
 
 def remember_monthly_spending(conversation, args, reply, compare):
@@ -179,7 +197,7 @@ def remember_monthly_spending(conversation, args, reply, compare):
                           topic if reply.endswith("?") else None)
 
 
-def monthly_spending_followup(conversation, text, memory, binding):
+def monthly_spending_followup(conversation, text, memory, binding, *, voice):
     topic = conversation.last_topic if conversation is not None and binding else None
     if not topic or not topic.startswith("monthly_spending:"):
         return None
@@ -193,7 +211,7 @@ def monthly_spending_followup(conversation, text, memory, binding):
                         ("currency", fresh_currency[1] if fresh_currency and not details else currency)):
         if value not in ("all", "current"):
             args[name] = value
-    reply = monthly_spending_response(memory, args, compare=mode == "compare", details=details)
+    reply = monthly_spending_response(memory, args, compare=mode == "compare", details=details, voice=voice)
     remember_monthly_spending(conversation, args, reply, mode == "compare")
     return reply
 
@@ -390,7 +408,9 @@ def model_turn(call, key, messages, tools, deadline, *, response_format=None):
 
 
 class TurnTools:
-    def __init__(self, text, binding, belo, memory, linked, *, allow_draft=False, has_private_reference=False):
+    def __init__(self, text, binding, belo, memory, linked, *, allow_draft=False, has_private_reference=False, voice=False):
+        self.voice = voice
+        self.details = bool(SPENDING_DETAILS.search(text) and not SPENDING_SHORT.search(text))
         self.bound = bool(binding)
         self.staging = staging_mode()
         self.account_reads = BELO_ACCOUNT_READS
@@ -591,21 +611,23 @@ class TurnTools:
                 self.account_requested = True
                 report = owner.call(name, args)
                 self.account_results.append(weekly_spending_display(report, args["language"], unit=args.get("currency"),
-                                                                    details=args.get("details", False)))
+                                                                    details=args.get("details", False), voice=self.voice))
                 result = {"display": self.marker, "status": "available" if report["as_of"] else "syncing"}
             elif name == "monthly_spending":
                 self.account_requested = True
                 if SPENDING_SUBSCRIPTIONS.search(self.instruction):
                     args["category"] = "subscriptions"
                 compare = bool(SPENDING_COMPARISON.search(self.instruction))
-                details = bool(SPENDING_DETAILS.search(self.instruction) and not SPENDING_SHORT.search(self.instruction))
-                reply = monthly_spending_response(owner, args, compare=compare, details=details)
+                reply = monthly_spending_response(owner, args, compare=compare, details=self.details, voice=self.voice)
                 self.spending_request = (args, reply, compare)
                 result = {"status": "available"}
             elif name == "spending_anomalies":
                 self.account_requested = True
                 report = owner.call(name, args)
-                self.account_results.append(spending_display(name, report, args.get("language", "es")))
+                self.account_results.append(spending_display(name, report, args.get("language", "es"),
+                                                            details=self.details, voice=self.voice))
+                if self.voice and not self.details and report["as_of"] and report["anomalies"]:
+                    self.topic = f"spending_anomalies:{args.get('language', 'es')}:{report['period']}"
                 result = {"display": self.marker, "status": "available" if report["as_of"] else "syncing"}
             else:
                 self.topic = ("usage" if name in
@@ -731,6 +753,9 @@ def remember_turn(conversation, tools, user, reply):
     if conversation is None:
         return
     if tools.account_requested:
+        if tools.calls == {"spending_anomalies"} and tools.topic:
+            conversation.remember("I asked about unusual expenses.", "I offered a breakdown of the verified report.", tools.topic)
+            return
         if tools.calls == {"weekly_spending"}:
             conversation.remember("I asked to compare spending in the current week with last week.",
                                   "I explained the result or asked which currency to compare. Fetch a fresh report for follow-ups.")
@@ -851,13 +876,32 @@ def decide_obligation(profile, session, turn, conversation, draft, choice, *, pa
     return "This draft is no longer available." if english else "Este borrador ya no está disponible."
 
 
-def show_market(terms, conversation):
-    reply = market_reference(terms)
+def show_market(terms, conversation, *, spoken_summary=False):
+    reply = market_reference(terms, spoken_summary=spoken_summary)
     if conversation is not None:
         pair = terms["base"] + "/" + terms["quote"]
+        topic = (f"market:{terms['language']}:{terms['base']}:{terms['quote']}:{terms['period']}"
+                 if spoken_summary and reply.endswith("?") else None)
         conversation.remember(f"I asked about {pair} ({terms['period']}).",
-                              "The market reference request was handled. Fetch fresh data for a follow-up.")
+                              "I offered the market breakdown. Fetch fresh data for a follow-up." if topic else
+                              "The market reference request was handled. Fetch fresh data for a follow-up.", topic)
     return reply
+
+
+def report_breakdown(conversation, text, memory, binding):
+    topic = conversation.last_topic if conversation is not None else None
+    if not topic or not (SPENDING_YES.fullmatch(text.strip()) or SPENDING_DETAIL_REPLY.fullmatch(text.strip())):
+        return None
+    if topic.startswith("market:"):
+        _, language, base, quote, period = topic.split(":")
+        return show_market(dict(language=language, base=base, quote=quote, period=period), conversation)
+    if binding and topic.startswith("spending_anomalies:"):
+        _, language, period = topic.split(":")
+        args = {"language": language, "month": period}
+        report = memory.call("spending_anomalies", args)
+        conversation.remember("I asked for the unusual spending breakdown.", "I gave the requested report.")
+        return spending_display("spending_anomalies", report, language, details=True)
+    return None
 
 
 def agent_turn(text, tools, call, key, deadline, conversation, channel, *, voice=False):
@@ -868,7 +912,10 @@ def agent_turn(text, tools, call, key, deadline, conversation, channel, *, voice
                     "to expose balance access. The older balance relay is available only through WhatsApp.")
     if voice:
         context += ("\nThis reply will be spoken. Start with the direct answer and use one or two short, natural sentences by default. "
-                    "Skip greetings, emoji, Markdown, and extra context. For a weekly spending comparison, give only the percentage "
+                    "Lead with the one result the person asked for. Offer a breakdown if useful and give it when explicitly requested. "
+                    "Use whole percentages for approximate changes, saying about when rounded or less than one percent for a small change. "
+                    "Keep exact amounts, balances, thresholds and rates intact. Skip greetings, emoji, Markdown, and extra context. "
+                    "For a weekly spending comparison, give only the percentage "
                     "increase or decrease unless the user asks for details or all currencies. Compare equal elapsed parts of each week "
                     "in Bogotá using verified spending totals or totals supplied by the user. With mixed currencies, use a single "
                     "reporting currency only if every conversion is verified. Otherwise ask which currency to compare or say the "
@@ -907,7 +954,8 @@ def agent_turn(text, tools, call, key, deadline, conversation, channel, *, voice
                                       "vault_movement:" + args["language"])
             return tools.guide
         if tools.requested_market:
-            return show_market(tools.requested_market, conversation)
+            summary = voice and not (tools.details or MARKET_DETAILS.search(text))
+            return show_market(tools.requested_market, conversation, spoken_summary=summary)
         if tools.market:
             terms, prompt = tools.market
             if conversation.stage_decision("market", terms, terms["language"]):
@@ -1004,7 +1052,8 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
                     if draft.kind == "market":
                         if choice == "accept":
                             conversation.discard_decision(draft)
-                            return show_market(draft.terms, conversation)
+                            summary = voice and not (SPENDING_DETAILS.search(text) or MARKET_DETAILS.search(text))
+                            return show_market(draft.terms, conversation, spoken_summary=summary)
                         if choice == "decline":
                             conversation.discard_decision(draft)
                             return "Okay, we'll skip it." if draft.language == "en" else "Listo, omitimos la consulta."
@@ -1018,7 +1067,10 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
                 else:
                     return ("The request expired. Please ask again." if draft.language == "en"
                             else "La solicitud venció. Envíamela de nuevo.")
-            spending = monthly_spending_followup(conversation, text, memory, binding)
+            breakdown = report_breakdown(conversation, text, memory, binding)
+            if breakdown:
+                return breakdown
+            spending = monthly_spending_followup(conversation, text, memory, binding, voice=voice)
             if spending:
                 return spending
             if manages_income and binding:
@@ -1053,7 +1105,7 @@ def respond(text, binding, profile, turn, *, session=None, retry=False, private_
             elif linked is None:
                 from .linked_balances import LinkedBalances
                 linked = LinkedBalances(turn)
-            tools = TurnTools(text, binding, belo, memory, linked,
+            tools = TurnTools(text, binding, belo, memory, linked, voice=voice,
                               allow_draft=conversation is not None and not conversation.duplicate,
                               has_private_reference=private_reference is not None and REFERENCE_ALIAS in text)
             reply = agent_turn(text, tools, call, key, deadline, conversation, channel, voice=voice)

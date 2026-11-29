@@ -46,7 +46,7 @@ SOL_VOICE_ID=
 
 Paste the key after `SOL_API_KEY=`. Leaving `SOL_VOICE_ID` empty selects an adult female preset from Colombia. Set it to a matching preset ID if you want to keep a specific voice. [BuildSol voice catalog](https://www.buildsol.ai/docs#voice-catalogue)
 
-Run `docker compose up -d --build payments hermes gateway` to apply the local changes. If you use Telegram too, run `docker compose --profile telegram up -d --build telegram`. Send a voice note asking **“¿Quién eres?”** and listen for a short answer. Text requests receive text. Approval links and other sensitive references use text, and text is the fallback if voice is unavailable. BuildSol retains the reply text it receives for synthesis in its History. [BuildSol text-to-speech](https://www.buildsol.ai/docs#text-to-speech)
+Run `docker compose up -d --build payments hermes gateway` to apply the local changes. If you use Telegram too, run `docker compose --profile telegram up -d --build telegram`. Send **“¿Quién eres?”** as text or a voice note and look for a text reply. Try **“¿Quién eres? Respóndeme en voz.”** to hear a short answer. Ask for a breakdown when you need it. Approval links and other sensitive references use text, and text is the fallback if voice is unavailable. BuildSol retains the reply text it receives for synthesis in its History. [BuildSol text-to-speech](https://www.buildsol.ai/docs#text-to-speech)
 
 For the separate staging bot, put `STAGING_GATEWAY_TTS_PROVIDER=sol`, `STAGING_SOL_API_KEY` and the optional `STAGING_SOL_VOICE_ID` in the private `.env.staging`. Keep `OPENAI_TRANSCRIPTION_API_KEY` in the shared private `.env`. Use the [staging launch command](../README.md#launch) to apply the settings.
 
@@ -69,6 +69,6 @@ The test WhatsApp Business Account (WABA) currently routes this app's messages t
 
 2. In the WhatsApp chat with the Meta test sender, type `vincula CODE`, substituting the invitation from Terminal. It expires after ten minutes. From an already paired phone, continue directly to the balance check.
 3. To read your own holdings, [authorize the belo connector](belo-local.md), then ask for your balance in your own words. For example, send **“¿Cómo ando de ether y bitcoin?”**. Without a current grant, Beli can explain how to connect.
-4. With transcription enabled, hold the WhatsApp microphone and say **“saldo”**. The reply uses text by default. Follow the [spoken reply setup](#enable-spoken-replies) to receive audio for eligible replies.
+4. With transcription enabled, hold the WhatsApp microphone and say **“saldo”**. The reply uses text by default. After [setting up spoken replies](#enable-spoken-replies), ask **“Dime mi saldo en una nota de voz”** to receive audio for an eligible reply.
 
 If the phone receives no reply, check the verified recipient and token expiry in Meta, the app subscription to the test WABA, and the current tunnel URL. If `saldo` asks for pairing, use a fresh code from the local gateway. To unlink, send `desvincula` from the paired phone. [Meta test phone setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)

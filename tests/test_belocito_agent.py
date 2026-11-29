@@ -293,6 +293,7 @@ class BelocitoTests(unittest.TestCase):
         details = ("Gasté 80 COP y 10 USDC esta semana y 100 COP y 5 USDC la semana pasada en el mismo tramo. "
                    "¿En cuánto cambió el gasto? Incluye todas las monedas.")
         cases = {supplied: "Gastaste un 20 por ciento menos.",
+                 supplied.replace("80 COP", "96,75 COP"): "Gastaste cerca de un 3 por ciento menos.",
                  mixed: "¿En qué moneda quieres comparar tus gastos? Necesito el total de ambas semanas en esa moneda.",
                  supplied + " Dame el detalle por moneda.": "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos.",
                  details: "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos. "
@@ -327,8 +328,8 @@ class BelocitoTests(unittest.TestCase):
         self.memory = tool_owner("monthly_spending", data={
             "as_of": current.date().isoformat(), "period": period, "previous_period": "2026-10",
             "previous_available": True, "category_available": True,
-            "monthly": [{"currency": "COP", "current": "130", "previous": "100", "change_percent": "30"}],
-            "categories": [{"category": "Netflix", "currency": "COP", "amount": "130"}],
+            "monthly": [{"currency": "COP", "current": "130.65", "previous": "100", "change_percent": "30.65"}],
+            "categories": [{"category": "Netflix", "currency": "COP", "amount": "130.65"}],
         })
         for voice in (False, True):
             with self.subTest(voice=voice):
@@ -339,11 +340,12 @@ class BelocitoTests(unittest.TestCase):
                         "belo": self.belo, "memory": self.memory, "linked": self.linked}
                 result = respond("¿Cuánto gasté en subscripciones respecto al mes anterior?",
                                  BINDING, PROFILE, TURN, **args)
-                self.assertEqual(result, "Este mes gastaste un 30 % más en suscripciones que el mes pasado. ¿Quieres el desglose?")
+                percentage = "cerca de un 31 por ciento" if voice else "un 30,65 %"
+                self.assertEqual(result, f"Este mes gastaste {percentage} más en suscripciones que el mes pasado. ¿Quieres el desglose?")
                 self.memory.call.assert_called_once_with("monthly_spending", {"category": "subscriptions", "language": "es"})
                 expanded = respond("Sí, por favor.", BINDING, PROFILE, "e" * 64, **args)
-                self.assertIn("Netflix · 130 COP", expanded)
-                self.assertIn("COP · 130 / 100 (30 %)", expanded)
+                self.assertIn("Netflix · 130,65 COP", expanded)
+                self.assertIn("COP · 130,65 / 100 (30,65 %)", expanded)
                 self.assertEqual(model.call_count, 1)
                 self.memory.call.assert_called_with("monthly_spending",
                                                     {"category": "subscriptions", "language": "es", "month": period})
@@ -375,6 +377,24 @@ class BelocitoTests(unittest.TestCase):
                 result = respond("¿Cuánto cambió mi gasto esta semana?", BINDING, PROFILE, TURN, voice=True,
                                  call=model, belo=self.belo, memory=self.memory, linked=self.linked)
                 self.assertEqual(result, expected)
+
+    def test_spoken_anomaly_count_and_written_breakdown_use_the_scoped_report(self):
+        self.memory = tool_owner("spending_anomalies", data={
+            "as_of": "2026-11-25", "period": "2026-11", "anomalies": [
+                {"date": "2026-11-23", "category": "food", "currency": "USD", "amount": "95.32"},
+                {"date": "2026-11-17", "category": "transport", "currency": "COP", "amount": "127000"},
+            ],
+        })
+        model = Mock(side_effect=[tool_stream("spending_anomalies", {"language": "es"}),
+                                  Stream(chunk("He revisado el informe.", "stop"))])
+        args = {"session": "d" * 64, "history": RecentConversation(), "call": model,
+                "belo": self.belo, "memory": self.memory, "linked": self.linked}
+        answer = respond("¿Tuve gastos inusuales?", BINDING, PROFILE, TURN, voice=True, **args)
+        self.assertEqual(answer, "Encontré 2 gastos inusuales en noviembre de 2026. ¿Quieres el desglose?")
+        details = respond("Sí, por favor.", BINDING, PROFILE, "e" * 64, **args)
+        self.assertIn("Alimentación · 95,32 USD", details)
+        self.assertIn("Transporte · 127.000 COP", details)
+        self.memory.call.assert_called_with("spending_anomalies", {"language": "es", "month": "2026-11"})
 
     def test_collection_instructions_never_issue_a_payment_or_an_address(self):
         answer = self.ask("¿Me generas un enlace para que alguien me pague?", lambda **request:

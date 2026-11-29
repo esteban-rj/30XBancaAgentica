@@ -16,7 +16,7 @@ The optional Telegram service runs on the Mac alongside the WhatsApp gateway. It
    docker compose --profile telegram ps telegram
    ```
 
-3. Keep the Mac awake and Docker running while using the bot. For voice notes, set `OPENAI_TRANSCRIPTION_API_KEY` to a key authorized for audio transcription. Enable BuildSol to hear spoken replies. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
+3. Keep the Mac awake and Docker running while using the bot. For voice notes, set `OPENAI_TRANSCRIPTION_API_KEY` to a key authorized for audio transcription. Enable BuildSol to request spoken replies. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
 
 ## Pair your private chat
 
@@ -34,7 +34,7 @@ First [pair the owner's WhatsApp number](whatsapp.md#pair-your-phone-and-test-te
 ## Check text, voice and balance
 
 1. Send **“¿Quién eres?”** and look for Beli's text reply.
-2. With transcription and spoken replies enabled, send a voice note asking **“¿Quién eres?”** and listen for a short audio reply. With transcription alone, look for text.
+2. Send a voice note asking **“¿Quién eres?”** and look for text. With spoken replies enabled, add **“Respóndeme en voz”** to a text message or voice note to hear a short audio reply.
 3. Send **`/beli`** to see the animated 3D mascot.
 4. With the current belo connector authorized, ask **“¿Qué saldo tengo en USDC?”** in the bot's private chat. Compare the answer with the same account in the belo app. The Telegram service uses the existing belo grant in the Mac connector. [Authorize the connector](belo-local.md#authorize-the-connector-on-your-mac)
 

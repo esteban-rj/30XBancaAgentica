@@ -7,6 +7,8 @@ from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+from .spoken_numbers import spoken_percent
+
 
 CHART_HOME = "https://www.tradingview.com/chart/"
 LISTINGS = {
@@ -30,6 +32,12 @@ PERIODS = {
     "ytd": ("desde el cierre del año anterior", "since the previous year-end"),
 }
 DATE_RANGE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}"
+CURRENCY_NAMES = {
+    "ARS": ("el peso argentino", "the Argentine peso"), "COP": ("el peso colombiano", "the Colombian peso"),
+    "USD": ("el dólar estadounidense", "the US dollar"), "EUR": ("el euro", "the euro"),
+    "BRL": ("el real brasileño", "the Brazilian real"), "MXN": ("el peso mexicano", "the Mexican peso"),
+    "GBP": ("la libra esterlina", "the British pound"), "JPY": ("el yen japonés", "the Japanese yen"),
+}
 TICKER = r"[A-Z0-9]{2,12}"
 MARKET_PARAMETERS = {"type": "object", "properties": {
         "base": {"type": "string", "pattern": "^" + TICKER + "$", "description": "Asset being priced."},
@@ -182,7 +190,41 @@ def chart_reference(request, english):
             f"{CHART_URLS.get(pair, CHART_HOME)}")
 
 
-def market_reference(args, english=False):
+def spoken_market_reference(request, english, first, end_date, end_rate, start, end):
+    base, quote = request["base"], request["quote"]
+    offer = "Would you like the breakdown?" if english else "¿Quieres el desglose?"
+    if not first:
+        rate = format(end_rate, "f")
+        return (f"The reference rate on {end_date} was {rate} {quote} per {base}. {offer}" if english else
+                f"La tasa de referencia del {end_date} fue de {rate.replace('.', ',')} {quote} por cada {base}. {offer}")
+    if first[0] == end_date:
+        return (f"Both dates use the same observation from {end_date}, so I can’t measure the change." if english else
+                f"Las dos fechas usan el mismo dato publicado el {end_date}, así que no puedo medir el cambio.")
+    subject = CURRENCY_NAMES.get(base, (base, base))[english]
+    subject = subject[0].upper() + subject[1:]
+    against = CURRENCY_NAMES.get(quote, (quote, quote))[english]
+    if first[0] != start or end_date != end or request["period"] not in PERIODS:
+        timing = f"from {first[0]} to {end_date}" if english else f"entre el {first[0]} y el {end_date}"
+    else:
+        label = period_label(request["period"], english)
+        if request["period"] == "ytd":
+            timing = label
+        elif english:
+            timing = f"over the {label}"
+        else:
+            timing = ("en los " if label.startswith("últimos") else "en el ") + label
+    change = (end_rate - first[1]) * 100 / first[1]
+    if change:
+        direction = ("rose" if change > 0 else "fell") if english else ("subió" if change > 0 else "cayó")
+        movement = f"{direction} {spoken_percent(change, english)}"
+    else:
+        movement = "was unchanged" if english else "se mantuvo estable"
+    result = (f"{subject} {movement} against {against} {timing}." if english else
+              f"{subject} {movement} frente a {against} {timing}.".replace("frente a el ", "frente al "))
+    return f"{result} {offer}"
+
+
+def market_reference(args, english=False, *, spoken_summary=False):
     request = checked_args(args)
     english = english or request["language"] == "en"
     base, quote, period = request["base"], request["quote"], request["period"]
@@ -204,6 +246,8 @@ def market_reference(args, english=False):
         issue = ("The source did not return a verified rate for the requested dates." if english else
                  "La fuente no devolvió una tasa verificable para las fechas solicitadas.")
         return issue + "\n" + chart_reference(request, english)
+    if spoken_summary:
+        return spoken_market_reference(request, english, first, end_date, end_rate, start, end)
     title = "Daily reference" if english else "Referencia diaria"
     lines = [f"{title} · {base}/{quote} · {period_label(period, english)}", source_name(provider, english)]
     if first and first[0] != end_date:

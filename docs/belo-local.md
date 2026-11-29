@@ -22,7 +22,7 @@ After sign-in, Terminal lists the scopes returned by belo, the requested scopes 
 ## Check the balance
 
 1. Send **`saldo`** as a new text message. Look for Beli’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
-2. With the Mac still awake and connected, enable OpenAI transcription and send a new WhatsApp voice note saying **“saldo”**. Beli returns the answer by voice when spoken replies are enabled for an eligible answer. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
+2. With the Mac still awake and connected, enable OpenAI transcription and send a new WhatsApp voice note saying **“saldo”**. Beli replies in text. With spoken replies enabled, say **“Dime mi saldo en una nota de voz”** to hear an eligible answer. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
 
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 

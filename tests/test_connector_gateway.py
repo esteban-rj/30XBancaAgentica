@@ -102,7 +102,7 @@ class ConnectorTests(unittest.TestCase):
 
     def test_read_only_voice_uses_same_sender_and_synthesizes_only_its_balance(self):
         self.connect()
-        self.hermes.transcribe.return_value = "¿Cuál es mi saldo?"
+        self.hermes.transcribe.return_value = "¿Cuál es mi saldo? Respóndeme en voz."
         voice = {"from": SENDER, "id": "voice", "type": "audio", "audio": {"id": "1", "mime_type": "audio/ogg"}}
         request = self.executor.submit(self.channel.handle, voice)
         pending = self.active_id(lambda: self.relay.exchange(POLL, self.bearer, {}))
@@ -126,7 +126,8 @@ class ConnectorTests(unittest.TestCase):
         self.connect()
         rows = BALANCES + [{"currency": "WBTC", "amount": "0.98765432"}, {"currency": "BTC", "amount": "0.00000721"}]
         queries = (("text", "mi saldo en BTC"), ("text", "¿Cuánto es mi saldo en BTC?"),
-                   ("text", "¿Cuánto bitcoin tengo?"), ("audio", "¿Cuál es mi saldo en BTC?"))
+                   ("text", "¿Cuánto bitcoin tengo?"), ("audio", "¿Cuál es mi saldo en BTC?"),
+                   ("audio", "¿Cuál es mi saldo en BTC? Respóndeme en voz."))
         for index, (kind, question) in enumerate(queries):
             with self.subTest(question=question), patch.object(self.relay, "read", return_value=rows) as read:
                 self.wa.reset_mock()
@@ -136,7 +137,7 @@ class ConnectorTests(unittest.TestCase):
                 self.channel.handle(event)
                 self.channel.handle(event)
                 read.assert_called_once_with(SENDER, self.digest)
-                if kind == "audio":
+                if "en voz" in question:
                     self.wa.send.assert_not_called()
                     self.wa.send_voice.assert_called_once_with(SENDER, b"OggS synthetic")
                     reply = self.speaker.synthesize.call_args.args[0]
@@ -148,7 +149,7 @@ class ConnectorTests(unittest.TestCase):
                 self.assertIn("BTC 0.00000721", reply)
                 for other in ("USD", "WBTC", "0.98765432", "123.45", "COP"):
                     self.assertNotIn(other, reply)
-        self.hermes.transcribe.assert_called_once()
+        self.assertEqual(self.hermes.transcribe.call_count, 2)
         self.speaker.synthesize.assert_called_once()
 
     def test_btc_zero_missing_and_offline_are_distinct(self):

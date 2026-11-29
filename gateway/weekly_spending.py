@@ -1,6 +1,8 @@
 import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
+from .spoken_numbers import spoken_percent
+
 
 AMOUNT = r"[0-9]{1,18}(?:[.,][0-9]{1,8})?\s+[A-Za-z][A-Za-z0-9]{1,11}"
 AMOUNTS = AMOUNT + r"(?:\s*(?:,|y\b|and\b)\s*" + AMOUNT + r")*"
@@ -34,7 +36,7 @@ def display_number(value, language):
     return text.replace(".", ",") if language == "es" else text
 
 
-def comparison(current, previous, unit, language, details):
+def comparison(current, previous, unit, language, details, *, voice):
     english = language == "en"
     if not previous:
         answer = "The percentage is unavailable because last week's spending was zero." if english else (
@@ -42,12 +44,17 @@ def comparison(current, previous, unit, language, details):
     else:
         with localcontext() as context:
             context.prec = 60
-            change = ((current - previous) * 100 / previous).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-        value = display_number(abs(change), language)
+            change = (current - previous) * 100 / previous
+            if voice and not details:
+                percent = spoken_percent(change, english)
+            else:
+                change = change.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                value = display_number(abs(change), language)
+                percent = f"{value} percent" if english else f"un {value} por ciento"
         if change > 0:
-            answer = f"You spent {value} percent more." if english else f"Gastaste un {value} por ciento más."
+            answer = f"You spent {percent} more." if english else f"Gastaste {percent} más."
         elif change < 0:
-            answer = f"You spent {value} percent less." if english else f"Gastaste un {value} por ciento menos."
+            answer = f"You spent {percent} less." if english else f"Gastaste {percent} menos."
         else:
             answer = "Zero percent change." if english else "Cero por ciento de cambio."
     if details:
@@ -71,16 +78,16 @@ def weekly_spending_reply(text):
         detailed = bool(request[1])
         shared = current.keys() & previous.keys()
         if detailed and shared and current.keys() == previous.keys():
-            return " ".join(comparison(current[unit], previous[unit], unit, language, True) for unit in current)
+            return " ".join(comparison(current[unit], previous[unit], unit, language, True, voice=True) for unit in current)
         if len(shared) == len(current) == len(previous) == 1:
             unit = next(iter(shared))
-            return comparison(current[unit], previous[unit], unit, language, False)
+            return comparison(current[unit], previous[unit], unit, language, False, voice=True)
         return ("Which currency would you like to compare? I need totals for both weeks in that currency." if language == "en"
                 else "¿En qué moneda quieres comparar tus gastos? Necesito el total de ambas semanas en esa moneda.")
     return None
 
 
-def weekly_spending_display(report, language, *, unit=None, details=False):
+def weekly_spending_display(report, language, *, unit=None, details=False, voice=False):
     english = language == "en"
     if not report["as_of"]:
         return ("I don’t have a complete history for both weeks yet." if english
@@ -92,5 +99,5 @@ def weekly_spending_display(report, language, *, unit=None, details=False):
                 else f"No hay gastos registrados{scope} en esos períodos.")
     if len(rows) > 1 and not details:
         return "Which currency would you like to compare?" if english else "¿En qué moneda quieres comparar el gasto?"
-    return " ".join(comparison(Decimal(row["current"]), Decimal(row["previous"]), row["currency"], language, details)
+    return " ".join(comparison(Decimal(row["current"]), Decimal(row["previous"]), row["currency"], language, details, voice=voice)
                     for row in rows)
