@@ -5,15 +5,24 @@ import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .belo_approvals import QUOTE_ID, BeloApprovals
+from .dashboard import DEFAULT_ANALYTICS, DEFAULT_MEMORY, OwnerDashboard
 from .owner import ComposeAccess, RequestError, equal_token
 
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/belocito-logo.png": ("belocito-logo.png", "image/png"),
+    "/belocito-icon.png": ("belocito-icon.png", "image/png"),
+    "/language.js": ("language.js", "text/javascript; charset=utf-8"),
+    "/dashboard-i18n.js": ("dashboard-i18n.js", "text/javascript; charset=utf-8"),
+    "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+    "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+    "/inter-latin.woff2": ("inter-latin.woff2", "font/woff2"),
+    "/Inter-OFL.txt": ("Inter-OFL.txt", "text/plain; charset=utf-8"),
     "/belo-approval.js": ("belo-approval.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
@@ -36,10 +45,11 @@ class BankingHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
-        if cookie:
+        if cookie is not None:
             access = self.server.access
+            max_age = access.session_seconds if cookie else 0
             self.send_header("Set-Cookie", f"{access.cookie_name}={cookie}; Path=/; HttpOnly; SameSite=Strict"
-                             f"; Max-Age={access.session_seconds}")
+                             f"; Max-Age={max_age}")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -72,13 +82,21 @@ class BankingHandler(BaseHTTPRequestHandler):
     def route(self):
         if self.headers.get("Host", "") not in self.server.allowed_hosts:
             raise RequestError(403, "Invalid owner host.")
-        path = urlsplit(self.path).path
+        target = urlsplit(self.path)
+        path = target.path
         access = self.server.access
         if self.command == "GET":
             if path == "/health":
                 return self.reply(200, {"status": "ok"})
             if path == "/api/session":
-                return self.reply(200, {"csrf": access.csrf_for(self.authorize())})
+                return self.reply(200, {"csrf": access.csrf_for(self.authorize()),
+                                        "environment": self.server.dashboard.environment})
+            if path == "/api/dashboard":
+                self.authorize()
+                months = parse_qs(target.query, keep_blank_values=True, max_num_fields=20).get("month", [None])
+                if len(months) != 1:
+                    raise RequestError(400, "Choose one reporting month.")
+                return self.reply(200, self.server.dashboard.get(months[0]))
             asset = ASSETS.get(path)
             if re.fullmatch(r"/belo/approve/" + QUOTE_ID, path):
                 asset = ("belo-approval.html", "text/html; charset=utf-8")
@@ -86,7 +104,11 @@ class BankingHandler(BaseHTTPRequestHandler):
                 return self.reply(200, (STATIC / asset[0]).read_bytes(), asset[1])
         if self.command == "POST" and path == "/api/login":
             session = access.login(self.body().get("key"))
-            return self.reply(200, {"csrf": access.csrf_for(session)}, cookie=session)
+            return self.reply(200, {"csrf": access.csrf_for(session),
+                                    "environment": self.server.dashboard.environment}, cookie=session)
+        if self.command == "POST" and path == "/api/logout":
+            self.authorize(write=True)
+            return self.reply(200, {"status": "signed_out"}, cookie="")
         quote = re.fullmatch(r"/api/belo/approvals/(" + QUOTE_ID + ")", path)
         if quote:
             write = self.command == "POST"
@@ -112,27 +134,39 @@ class BankingHandler(BaseHTTPRequestHandler):
     do_POST = handle_request
 
 
-def create_server(port, *, owner_secret, belo_approvals, host="127.0.0.1"):
-    access = ComposeAccess(owner_secret)
+def create_server(port, *, owner_secret, belo_approvals, dashboard=None, host="127.0.0.1"):
+    if dashboard is None:
+        dashboard = OwnerDashboard(belo_approvals.binding_path)
+    staging = dashboard.environment == "staging"
+    access = ComposeAccess(owner_secret, staging=staging)
     server = ThreadingHTTPServer((host, port), BankingHandler)
     server.access = access
     server.belo_approvals = belo_approvals
-    server.allowed_hosts = {f"{name}:{server.server_port}" for name in ("localhost", "127.0.0.1")}
+    server.dashboard = dashboard
+    ports = {server.server_port}
+    if staging:
+        ports.add(18080)
+    server.allowed_hosts = {f"{name}:{port}" for name in ("localhost", "127.0.0.1") for port in ports}
     return server
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Start the local belo owner approval service.")
+    parser = argparse.ArgumentParser(description="Start the local belo owner dashboard and approval service.")
     parser.add_argument("--db", type=Path, default=Path("var/belo-decisions.sqlite3"))
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--bindings", type=Path, default=Path("/gateway-data/gateway.sqlite3"))
+    parser.add_argument("--memory", type=Path, default=DEFAULT_MEMORY)
+    parser.add_argument("--analytics", type=Path, default=DEFAULT_ANALYTICS)
+    parser.add_argument("--environment", choices=("production", "staging"),
+                        default=os.environ.get("BANK_OWNER_ENVIRONMENT", "production"))
     args = parser.parse_args()
     os.umask(0o077)
     args.db.parent.mkdir(parents=True, exist_ok=True)
-    approvals = BeloApprovals(args.db, binding_path=args.bindings)
+    approvals = BeloApprovals(args.db, binding_path=args.bindings, staging=args.environment == "staging")
+    dashboard = OwnerDashboard(args.bindings, args.memory, args.analytics, args.environment)
     with create_server(args.port, owner_secret=os.environ["BANK_OWNER_SECRET"], belo_approvals=approvals,
-                       host=args.host) as server:
+                       dashboard=dashboard, host=args.host) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

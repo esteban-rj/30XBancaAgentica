@@ -4,9 +4,10 @@ WORKDIR /app
 
 FROM runtime AS local
 RUN apt-get update && apt-get install -y --no-install-recommends opus-tools && rm -rf /var/lib/apt/lists/*
-RUN install -d -o 10000 -g 10000 -m 0700 /data /run/belo-grants /run/belo-approvals
+RUN install -d -o 10000 -g 10000 -m 0700 /data /analytics /run/belo-grants /run/belo-approvals
 COPY banking /app/banking
 COPY gateway /app/gateway
+COPY docs/ARCHITECTURE.md /app/docs/ARCHITECTURE.md
 USER 10000:10000
 
 FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS hermes-python
@@ -22,10 +23,11 @@ WORKDIR /app
 RUN python -m pip install --no-cache-dir --only-binary=:all: \
     openai==2.54.0 truststore==0.10.5 python-dotenv==1.2.4 'httpx[socks]==0.28.1' \
     ruamel.yaml==0.18.16 ruamel.yaml.clib==0.2.15 requests==2.34.2 rich==14.3.4 prompt_toolkit==3.0.53
+COPY docs/ARCHITECTURE.md /app/docs/ARCHITECTURE.md
 COPY --from=hermes-source /opt/hermes /opt/hermes
-COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/linked_balances.py gateway/market.py gateway/income.py gateway/SOUL.md /app/gateway/
-COPY banking/__init__.py banking/balance_data.py banking/belo.py banking/belo_oauth.py banking/hermes_mcp.py /app/banking/
-RUN install -d -o 10000 -g 10000 -m 0700 /data /run/belo-grants
+COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/linked_balances.py gateway/market.py gateway/income.py gateway/analytics.py gateway/SOUL.md /app/gateway/
+COPY banking/__init__.py banking/balance_data.py banking/belo.py banking/belo_oauth.py banking/hermes_mcp.py banking/income.py banking/belo_capabilities.py banking/staging_catalog.py /app/banking/
+RUN install -d -o 10000 -g 10000 -m 0700 /data /analytics /run/belo-grants
 USER 10000:10000
 RUN python -c "from agent.auxiliary_client import call_llm"
 EXPOSE 8090

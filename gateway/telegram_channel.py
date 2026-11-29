@@ -1,9 +1,10 @@
 import hmac
+import os
 import re
 import secrets
 
 from .channel import AgentReply, Channel, agent_delivery_marker, conversation_session
-from .intent import CONTROL
+from .intent import CONTROL, STAGING_COLLECTION_REFERENCE
 from .telegram_transport import FILE_ID, TelegramError, positive_id
 
 
@@ -68,9 +69,13 @@ class TelegramChannel(Channel):
             state.clear_telegram()
 
     def session(self, binding):
-        if (not binding.get("telegram_owner") or binding["telegram_owner"] != self.owner_scope(binding)
+        return self.paired_session(binding, self.bot_id)
+
+    @staticmethod
+    def paired_session(binding, bot_id):
+        if (not binding.get("telegram_owner") or binding["telegram_owner"] != TelegramChannel.owner_scope(binding)
                 or not binding.get("telegram_user")
-                or binding.get("telegram_bot") != self.bot_id or not binding.get("telegram_link_message")
+                or not bot_id or binding.get("telegram_bot") != bot_id or not binding.get("telegram_link_message")
                 or not binding.get("telegram_epoch")):
             return None
         scope = f"{binding['generation']}:telegram:{binding['telegram_epoch']}"
@@ -194,7 +199,8 @@ class TelegramChannel(Channel):
         if not isinstance(content, str) or not content.strip() or len(content) > 4096:
             return "Escribe tu solicitud o envía una nota de voz."
         content = content.strip()
-        if CONTROL.search(content) or BOT_COMMAND.match(content):
+        controls = STAGING_COLLECTION_REFERENCE.sub("collection", content) if os.getenv("BANK_ENVIRONMENT") == "staging" else content
+        if CONTROL.search(controls) or BOT_COMMAND.match(content):
             return MAC_CONTROLS
         if self.agent is None:
             return "BELOCITO no está disponible. Intenta más tarde."

@@ -17,6 +17,7 @@ QUOTE_ID = r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
 PROVIDER_STATES = {"awaiting_approval", "pending", "success", "failed", "expired", "rejected", "unknown"}
 FINAL_STATES = {"success", "failed", "expired", "rejected"}
 PROCESSING_SECONDS = 30
+LIVE_PREVIEWS = frozenset(("belo_preview_transfer", "belo_preview_swap", "belo_preview_pix_payout"))
 
 
 @dataclass(frozen=True, repr=False)
@@ -51,10 +52,10 @@ def utc_timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def quote_details(quote, quote_id):
+def quote_details(quote, quote_id, operations=LIVE_PREVIEWS):
     if (not isinstance(quote, dict) or set(quote) != {"id", "operation", "expires_at", "details"}
             or quote["id"] != quote_id
-            or quote["operation"] not in ("belo_preview_transfer", "belo_preview_swap", "belo_preview_pix_payout")):
+            or quote["operation"] not in operations):
         raise ValueError("Invalid quote.")
     utc_timestamp(quote["expires_at"])
     details = quote["details"]
@@ -92,9 +93,14 @@ def approval_url(result):
 
 
 class BeloApprovals:
-    def __init__(self, path, *, binding_path, request=broker_request, clock=time.time):
+    def __init__(self, path, *, binding_path, request=broker_request, clock=time.time, staging=False):
         self.path = path
         self.binding_path = binding_path
+        self.staging = staging
+        self.operations = LIVE_PREVIEWS
+        if staging:
+            from .staging_catalog import STAGING_PREVIEWS
+            self.operations = STAGING_PREVIEWS
         self.request = request
         self.clock = clock
         with closing(self.connect()) as db, db:
@@ -112,7 +118,7 @@ class BeloApprovals:
             result = self.request(binding.binding, {"op": "quote", "id": quote_id})
             if result.get("quote") is None:
                 raise RequestError(404, "Quote unavailable. Ask BELOCITO for a new quote.")
-            return quote_details(result["quote"], quote_id)
+            return quote_details(result["quote"], quote_id, self.operations)
         except (OSError, ValueError, AttributeError, KeyError) as error:
             raise RequestError(503, "The linked quote is unavailable.") from error
 
@@ -124,6 +130,15 @@ class BeloApprovals:
 
     def resolve(self, binding, quote_id, row):
         status = row["status"]
+        if status == "rejecting" and self.staging:
+            if current_binding(self.binding_path) == binding:
+                try:
+                    outcome = provider_outcome(self.request(binding.binding, {"op": "reject", "id": quote_id}))
+                except (OSError, ValueError, RequestError):
+                    outcome = "unknown"
+                if outcome in FINAL_STATES:
+                    return {"status": self.record_status(quote_id, outcome)}
+            return {"status": "unknown"}
         if status in FINAL_STATES or (status == "processing" and self.clock() < row["started"] + PROCESSING_SECONDS):
             return {"status": status}
         result = self.query_status(binding, quote_id)
@@ -214,5 +229,7 @@ class BeloApprovals:
             now = self.clock()
             status = ("expired" if utc_timestamp(quote["expires_at"]) <= now
                       else "rejected" if decision == "reject" else "processing")
+            if status == "rejected" and self.staging:
+                status = "rejecting"
             db.execute("INSERT INTO belo_decisions VALUES (?,?,?,?)", (quote_id, digest, status, now))
             return self.receipt(db, quote_id, digest) if status != "processing" else None

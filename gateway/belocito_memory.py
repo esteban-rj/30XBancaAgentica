@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from banking.balance_data import SYMBOL
+from . import analytics
 from .intent import SECRET
 
 
@@ -178,9 +179,34 @@ CATALOG = (
     descriptor("delete_all_obligations", "Delete all of the user's saved obligations following their explicit request."),
     descriptor("enable_usage_learning", "Opt in to aggregate counts of selected query types at the user's explicit request."),
     descriptor("disable_usage_learning", "Opt out of usage learning and erase its aggregate counts."),
-    descriptor("forget_memory", "Erase the user's saved obligations, usage counts and opt-in setting."),
+    descriptor("forget_memory", "Erase the user's saved obligations, personal alerts, pending alert reviews, usage counts and opt-in settings."),
 )
-SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in CATALOG}
+MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                          "description": "Optional UTC calendar month within imported account history."},
+                "language": {"enum": ["es", "en"], "description": "Use the person's requested reply language, "
+                             "or the language of the current message or voice transcript."}}
+ANALYTICS_CATALOG = (
+    descriptor("monthly_spending", "Read monthly spending from settled transaction history. Compare the current UTC "
+               "month to date with the entire previous calendar month in each original currency, plus spending categories.", MONTH_FIELDS),
+    descriptor("spending_anomalies", "Find unusually large expenses this month. Compare transactions with at least "
+               "three observations in their own category and currency from the previous three calendar months. "
+               "A large expense exceeds the baseline mean plus two population standard deviations.", MONTH_FIELDS),
+    descriptor("list_spending_alerts", "List the owner's learned spending alert rules and cancellation IDs."),
+    descriptor("prepare_personal_alert", "Show a private review for a personal alert the user asks to create. "
+               "For monthly_spending_increase copy the percentage. For unusual_spending and monthly alerts include a currency only "
+               "when specified. For income_above_amount use the exact amount and currency. Ask when terms are unclear. "
+               "A separate user confirmation activates the alert.",
+               {"kind": {"enum": [analytics.KIND, analytics.UNUSUAL, analytics.INCOME]},
+                "currency": {"type": "string"}, "amount": {"type": "string"},
+                "percent": {"type": "integer", "minimum": 1, "maximum": 100}, "language": {"enum": ["es", "en"]}},
+               ("kind", "language")),
+    descriptor("prepare_alert_cancellation", "Show a review for the specific alert the user wants to cancel. "
+               "Look up its ID with list_spending_alerts. A separate user confirmation cancels the alert.",
+               {"id": {"type": "string", "pattern": "^[0-9a-f]{8}$"}, "language": {"enum": ["es", "en"]}},
+               ("id", "language")),
+)
+ANALYTICS_NAMES = frozenset(tool["name"] for tool in ANALYTICS_CATALOG)
+SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in (*CATALOG, *ANALYTICS_CATALOG)}
 OBLIGATION_DRAFT = descriptor(
     "prepare_obligation", "Show a draft for confirmation when the user explicitly asks to save one obligation. "
     "Use the label, exact amount, currency, and due date or recurrence the user supplied. "
@@ -197,6 +223,8 @@ class FinancialMemory:
             raise ValueError("Invalid memory scope.")
         self.profile = profile
         self.turn = turn
+        self.binding = None
+        self.analytics_session = None
         if allowed_writes and not isinstance(allowed_writes, WritePermission):
             raise ValueError("Memory changes require an explicit user instruction.")
         self.writes = frozenset(allowed_writes)
@@ -242,8 +270,14 @@ class FinancialMemory:
         db.execute("PRAGMA secure_delete=ON")
         return db
 
+    def bind_analytics(self, binding, session):
+        analytics.account_scope(self.profile, binding)
+        self.binding = binding
+        self.analytics_session = session
+
     def tools(self):
-        return [deepcopy(tool) for tool in CATALOG if tool["name"] not in MUTATIONS or tool["name"] in self.writes]
+        catalog = (*CATALOG, *ANALYTICS_CATALOG) if self.binding else CATALOG
+        return [deepcopy(tool) for tool in catalog if tool["name"] not in MUTATIONS or tool["name"] in self.writes]
 
     def token(self, purpose):
         return hashlib.sha256(f"belocito-v1:{purpose}:{self.profile}:{self.turn}".encode("ascii")).hexdigest()
@@ -265,6 +299,8 @@ class FinancialMemory:
             raise ValueError("Invalid memory tool arguments.")
         if name in MUTATIONS and name not in self.writes:
             raise ValueError("This message does not authorize that memory change.")
+        if name in ANALYTICS_NAMES:
+            return self.analytics_call(name, args)
         with closing(self.connect()) as db, db:
             if name == "list_obligations":
                 rows = db.execute("SELECT id,label,amount,currency,due_date,recurrence FROM obligations "
@@ -282,9 +318,57 @@ class FinancialMemory:
                 raise ValueError("Invalid obligation identifier.")
             return self.change(db, name, args)
 
+    def analytics_call(self, name, args):
+        scope = analytics.account_scope(self.profile, self.binding)
+        path = analytics.database_path(self.path)
+        if name in ("monthly_spending", "spending_anomalies"):
+            if "month" in args:
+                analytics.check_month(args["month"])
+            snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+            if not snapshot["as_of"]:
+                try:
+                    analytics.sync_history(path, self.profile, self.binding, page_budget=1)
+                except (ValueError, OSError):
+                    pass
+                snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+            fields = ("monthly", "categories") if name == "monthly_spending" else ("anomalies",)
+            report = {key: snapshot[key] for key in ("as_of", "period", "previous_period", *fields)}
+            report["previous_available"] = snapshot["previous_period"] in snapshot["months"]
+            return report
+        with closing(analytics.open_database(path)) as db, db:
+            if name == "list_spending_alerts":
+                return {"skills": analytics.list_skills(db, scope)}
+            action = "deleted" if name == "prepare_alert_cancellation" else "saved"
+            return analytics.prepare_alert(db, scope, self.analytics_session, self.profile, self.turn, action, args)
+
+    def pending_alert(self):
+        path = analytics.database_path(self.path)
+        if not self.binding or not self.analytics_session or not path.is_file():
+            return None
+        with closing(analytics.open_database(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return analytics.active_draft(db, analytics.account_scope(self.profile, self.binding), self.analytics_session)
+
+    def alert_receipt(self):
+        path = analytics.database_path(self.path)
+        if not self.binding or not self.analytics_session or not path.is_file():
+            return None
+        with closing(analytics.open_database(path)) as db:
+            return analytics.alert_receipt(db, analytics.account_scope(self.profile, self.binding), self.analytics_session, self.turn)
+
+    def decide_alert(self, draft_turn, choice):
+        with closing(analytics.open_database(analytics.database_path(self.path))) as db, db:
+            return analytics.decide_alert(db, self.profile, self.binding, self.analytics_session, self.turn, draft_turn, choice)
+
     def change(self, db, name, args):
         token = self.token("change")
         fingerprint = hashlib.sha256(json.dumps([name, args], sort_keys=True).encode()).hexdigest()
+        history_path = analytics.database_path(self.path)
+        erase_skills = name == "forget_memory" and history_path.is_file()
+        if erase_skills:
+            db.execute("ATTACH DATABASE ? AS history", (str(history_path),))
+            if db.execute("SELECT source FROM history.environment").fetchone()[0] != analytics.environment():
+                raise ValueError("Analytics environment mismatch.")
         db.execute("BEGIN IMMEDIATE")
         prior = db.execute("SELECT fingerprint,outcome FROM receipts WHERE token=?", (token,)).fetchone()
         if prior is not None:
@@ -322,6 +406,12 @@ class FinancialMemory:
             db.execute("DELETE FROM learning WHERE profile=?", (self.profile,))
             db.execute("DELETE FROM usage_counts WHERE profile=?", (self.profile,))
             if name == "forget_memory":
+                if erase_skills:
+                    db.execute("DELETE FROM history.notices WHERE scope IN "
+                               "(SELECT scope FROM history.rules WHERE profile=?)", (self.profile,))
+                    db.execute("DELETE FROM history.alert_drafts WHERE profile=?", (self.profile,))
+                    db.execute("DELETE FROM history.alert_decisions WHERE profile=?", (self.profile,))
+                    db.execute("DELETE FROM history.rules WHERE profile=?", (self.profile,))
                 db.execute("DELETE FROM income_followups WHERE profile=?", (self.profile,))
                 db.execute("DELETE FROM income_preferences WHERE profile=?", (self.profile,))
                 db.execute("DELETE FROM income_questions WHERE profile=?", (self.profile,))

@@ -83,7 +83,7 @@ class BelocitoClient:
                 if response.status != 200 or len(raw) > 1024:
                     raise OSError("Income notification unavailable")
                 result = json.loads(raw)
-                if delivered and result == {"accepted": True}:
+                if delivered and isinstance(result, dict) and result.keys() == {"accepted"} and type(result["accepted"]) is bool:
                     return None
                 if not delivered and isinstance(result, dict) and set(result) == {"notice"}:
                     notice = result["notice"]
@@ -171,6 +171,8 @@ class WhatsApp:
             except (ValueError, OSError, KeyError, TypeError, RecursionError):
                 pass
             self.audit("meta_reply_error", http_status=error.code, graph_code=code)
+            if error.code == 429:
+                raise
             raise OSError("Meta rejected the message.") from None
         except (OSError, ValueError):
             self.audit("meta_reply_error", http_status=0, graph_code=0)

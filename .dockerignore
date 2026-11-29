@@ -5,3 +5,6 @@
 !gateway/**
 **/__pycache__/
 **/*.pyc
+
+!docs
+!docs/ARCHITECTURE.md

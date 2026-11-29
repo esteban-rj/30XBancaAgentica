@@ -19,7 +19,7 @@ services:
     environment:
       BANK_OWNER_SECRET: ${BANK_OWNER_SECRET:?Run the local setup first}
     ports: ["127.0.0.1:8080:8080"]
-    volumes: [wallet:/data, gateway:/gateway-data:ro, belo_approvals:/run/belo-approvals:ro]
+    volumes: [wallet:/data, gateway:/gateway-data:ro, belo_approvals:/run/belo-approvals:ro, analytics_data:/analytics:ro, belocito_memory:/memory:ro]
     networks: [owner_ui]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
@@ -93,9 +93,12 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
     environment:
+      ANALYTICS_DB: /analytics/analytics.sqlite3
+      BANK_ENVIRONMENT: production
       HERMES_OPENAI_MODEL: ${HERMES_OPENAI_MODEL:-gpt-6.1-terra}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-${OPENAI_TRANSCRIPTION_API_KEY:-}}
     volumes:
+      - analytics_data:/analytics
       - belocito_memory:/data
       - belo_grants:/run/belo-grants:ro
     networks: [intent, model_egress]
@@ -105,6 +108,17 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+
+  analytics:
+    <<: *app
+    restart: unless-stopped
+    pull_policy: never
+    command: [python, -m, gateway.analytics_worker]
+    environment: {BANK_ENVIRONMENT: production, GATEWAY_DB: /gateway-data/gateway.sqlite3, ANALYTICS_DB: /analytics/analytics.sqlite3}
+    volumes: [gateway:/gateway-data:ro, analytics_data:/analytics, belo_grants:/run/belo-grants:ro]
+    network_mode: none
+    depends_on:
+      gateway: {condition: service_healthy}
 
   ingress:
     image: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
@@ -162,3 +176,4 @@ volumes:
   belo_grants: {}
   belo_approvals: {}
   belocito_memory: {}
+  analytics_data: {}

@@ -1,0 +1,143 @@
+name: banca-30x-staging
+
+x-local: &local
+  image: ${COMPOSE_PROJECT_NAME}-app:dev
+  build: {context: ., target: local}
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+services:
+  bootstrap:
+    <<: *local
+    command: [python, -m, gateway.staging_owner]
+    environment: {BANK_ENVIRONMENT: staging, GATEWAY_DB: /data/gateway.sqlite3}
+    volumes: [gateway:/data]
+    network_mode: none
+
+  provider:
+    <<: *local
+    command: [python, -m, banking.staging_provider]
+    restart: unless-stopped
+    environment:
+      BANK_ENVIRONMENT: staging
+      STAGING_MCP_TOKEN: ${STAGING_MCP_TOKEN:?Initialize staging}
+      STAGING_MCP_SOL_TOKEN: ${STAGING_MCP_SOL_TOKEN:?Initialize staging}
+    volumes: [simulator:/data, grants:/run/belo-grants, approvals:/run/belo-approvals]
+    networks: [private]
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',8094),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  hermes:
+    <<: *local
+    image: ${COMPOSE_PROJECT_NAME}-hermes:dev
+    build: {context: ., target: hermes-intent}
+    restart: unless-stopped
+    environment:
+      BANK_ENVIRONMENT: staging
+      ANALYTICS_DB: /analytics/analytics.sqlite3
+      HERMES_OPENAI_MODEL: ${HERMES_OPENAI_MODEL:-gpt-6.1-terra}
+      OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-${OPENAI_TRANSCRIPTION_API_KEY:-}}
+    volumes: [memory:/data, analytics:/analytics, grants:/run/belo-grants:ro]
+    networks: [private, model_egress]
+    depends_on:
+      provider: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3).close()"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  payments:
+    <<: *local
+    command: [python, -m, banking.server, --db, /data/belo-decisions.sqlite3, --host, 0.0.0.0, --port, "8080"]
+    restart: unless-stopped
+    environment:
+      BANK_ENVIRONMENT: staging
+      BANK_OWNER_ENVIRONMENT: staging
+      BANK_OWNER_SECRET: ${STAGING_OWNER_SECRET:?Initialize staging}
+    volumes: [decisions:/data, gateway:/gateway-data:ro, approvals:/run/belo-approvals:ro, analytics:/analytics:ro, memory:/memory:ro]
+    ports: ["127.0.0.1:18080:8080"]
+    networks: [owner_ui]
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      provider: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  analytics:
+    <<: *local
+    command: [python, -m, gateway.analytics_worker]
+    restart: unless-stopped
+    environment:
+      BANK_ENVIRONMENT: staging
+      GATEWAY_DB: /gateway-data/gateway.sqlite3
+      ANALYTICS_DB: /analytics/analytics.sqlite3
+      STAGING_ANALYTICS_REFRESH_SECONDS: ${STAGING_ANALYTICS_REFRESH_SECONDS:-5}
+    volumes: [gateway:/gateway-data:ro, analytics:/analytics, grants:/run/belo-grants:ro]
+    network_mode: none
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      provider: {condition: service_healthy}
+
+  telegram:
+    <<: *local
+    profiles: [telegram]
+    command: [python, -m, gateway.telegram, serve]
+    restart: unless-stopped
+    environment:
+      BANK_ENVIRONMENT: staging
+      GATEWAY_DB: /data/gateway.sqlite3
+      TELEGRAM_BOT_TOKEN: ${STAGING_TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_EXPECTED_USERNAME: ${STAGING_TELEGRAM_USERNAME:-BelocitoSTGBot}
+      OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      HERMES_AGENT_URL: http://hermes:8090
+    volumes: [gateway:/data]
+    networks: [private, telegram_egress]
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      hermes: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -m, gateway.telegram, health]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+
+  checks:
+    <<: *local
+    profiles: [checks]
+    environment:
+      BANK_ENVIRONMENT: staging
+      STAGING_TEST_RUN: ${STAGING_TEST_RUN:-0}
+      STAGING_MCP_TOKEN: ${STAGING_MCP_TOKEN:?Initialize staging}
+      STAGING_MCP_SOL_TOKEN: ${STAGING_MCP_SOL_TOKEN:?Initialize staging}
+      STAGING_OWNER_SECRET: ${STAGING_OWNER_SECRET:?Initialize staging}
+      PYTHONPATH: /app
+    command: [python, /checks/compose_scenario.py]
+    volumes: [./tests/staging:/checks:ro, gateway:/gateway-data:ro]
+    networks: [private, owner_ui]
+
+networks:
+  private: {internal: true}
+  owner_ui:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  model_egress: {}
+  telegram_egress: {}
+
+volumes:
+  decisions: {}
+  gateway: {}
+  grants: {}
+  approvals: {}
+  simulator: {}
+  memory: {}
+  analytics: {}

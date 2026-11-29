@@ -171,7 +171,7 @@ def probe():
 
 
 def main():
-    project = "banca-smoke-" + secrets.token_hex(8)
+    project = "banca-staging-smoke-" + secrets.token_hex(8)
     app_image = project + ":local"
     hermes_image = project + ":hermes"
     env = {key: value for key, value in os.environ.items()

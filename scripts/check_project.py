@@ -90,34 +90,49 @@ def source_issues(path):
                 yield f"{line}: source comment"
 
 
-def readme_issues(readme):
-    visible = re.sub(r"^(\x60{3,})[^\n]*\n.*?^\1[ \t]*$", "", readme, flags=re.MULTILINE | re.DOTALL)
+def architecture_issues(document):
+    visible = re.sub(r"^(\x60{3,})[^\n]*\n.*?^\1[ \t]*$", "", document, flags=re.MULTILINE | re.DOTALL)
     headings = re.findall(r"^##[ \t]+(.+?)\s*$", visible, flags=re.MULTILINE)
-    for heading in REQUIRED_SECTIONS:
+    for heading in (*REQUIRED_SECTIONS, "Hermes operating contract"):
         if headings.count(heading) != 1:
-            yield f"README.md: expected one section named {heading}"
+            yield f"docs/ARCHITECTURE.md: expected one section named {heading}"
     for label in STATUS_LABELS:
         if label not in visible:
-            yield f"README.md: missing status label {label}"
+            yield f"docs/ARCHITECTURE.md: missing status label {label}"
     use_cases = re.findall(r"^###[ \t]+(UC-\d+)\b", visible, flags=re.MULTILINE)
-    for number in range(1, 5):
+    for number in range(1, 9):
         identifier = f"UC-{number:02}"
         if use_cases.count(identifier) != 1:
-            yield f"README.md: expected one heading for {identifier}"
+            yield f"docs/ARCHITECTURE.md: expected one heading for {identifier}"
     rows = re.findall(r"^\|[ \t]*(IT-\d+)[ \t]*\|[^\n]*\|([^|\n]*)\|[ \t]*$", visible, flags=re.MULTILINE)
-    for number in range(1, 12):
+    for number in range(1, 51):
         identifier = f"IT-{number:02}"
         entries = [row for case, row in rows if case == identifier]
         if len(entries) != 1 or not any(label in entries[0] for label in STATUS_LABELS):
-            yield f"README.md: expected one row with a status label for {identifier}"
+            yield f"docs/ARCHITECTURE.md: expected one row with a status label for {identifier}"
 
 
 def project_issues(paths):
+    architecture = ROOT / "docs" / "ARCHITECTURE.md"
+    if architecture not in paths or architecture.is_symlink():
+        yield "docs/ARCHITECTURE.md: missing project harness"
+    else:
+        yield from architecture_issues(architecture.read_text(encoding="utf-8"))
+
     readme = ROOT / "README.md"
     if readme not in paths or readme.is_symlink():
-        yield "README.md: missing project harness"
+        yield "README.md: missing project overview"
     else:
-        yield from readme_issues(readme.read_text(encoding="utf-8"))
+        overview = readme.read_text(encoding="utf-8")
+        headings = re.findall(r"^## (.+)$", overview, flags=re.MULTILINE)
+        if not headings or headings[-1] != "Launch":
+            yield "README.md: end with launch instructions"
+        images = re.findall(r"!\[[^\]]+\]\((docs/media/[^)]+)\)", overview)
+        if not any(name.endswith(".gif") for name in images) or not any(not name.endswith(".gif") for name in images):
+            yield "README.md: include an illustration and animated demo"
+        for name in images:
+            if ROOT / name not in paths:
+                yield f"README.md: missing media {name}"
 
     for skill in SKILLS:
         path = ROOT / ".agents" / "skills" / skill / "SKILL.md"

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from banking import hermes_mcp
+from .analytics import database_path, spending_notice
 from .belocito_memory import IDENTITY, fold
 
 
@@ -74,16 +75,16 @@ def income_preference(command, memory, binding, *, session=None, retry=False, ch
         if channel == "telegram":
             if english:
                 return (f"With your Mac and connector online, I’ll message you here when a belo deposit settles "
-                        f"and ask whether you want to set aside {fraction}. To stop, write “disable income alerts”.")
+                        f"and ask whether you want to set aside or convert {fraction}. To stop, write “disable income alerts”.")
             return (f"Con la Mac y el conector en línea, te avisaré por Telegram cuando se acredite un depósito "
-                    f"en belo y te preguntaré si quieres apartar {fraction}. Para desactivarlo, "
+                    f"en belo y te preguntaré si quieres apartar o convertir {fraction}. Para desactivarlo, "
                     "escribe «desactiva avisos de ingresos».")
         if english:
             return (f"With your Mac and connector online, I’ll check for new settled belo deposits during the 24 hours "
-                    f"after you message me and ask whether you want to set aside {fraction}. "
+                    f"after you message me and ask whether you want to set aside or convert {fraction}. "
                     "To stop, write “disable income alerts”.")
         return (f"Con la Mac y el conector en línea, revisaré los depósitos acreditados en belo durante las 24 horas "
-                f"posteriores a tu mensaje y te preguntaré si quieres apartar {fraction}. "
+                f"posteriores a tu mensaje y te preguntaré si quieres apartar o convertir {fraction}. "
                 "Para desactivarlo, escribe «desactiva avisos de ingresos».")
 
 
@@ -91,10 +92,10 @@ def question(share, language):
     if language == "en":
         fraction = f"{share}%" if share is not None else "a percentage"
         detail = "Reply yes to calculate it or send another percentage." if share else "Tell me the percentage to calculate."
-        return f"A deposit arrived in belo. Would you like to set aside {fraction} of it? {detail}"
+        return f"A deposit arrived in belo. Would you like to set aside or convert {fraction} of it? {detail}"
     fraction = f"el {share}%" if share is not None else "un porcentaje"
     detail = "Responde sí para calcularlo o dime otro porcentaje." if share else "Dime qué porcentaje quieres calcular."
-    return f"Recibiste un depósito en belo. ¿Quieres apartar {fraction} de ese ingreso? {detail}"
+    return f"Recibiste un depósito en belo. ¿Quieres apartar o convertir {fraction} de ese ingreso? {detail}"
 
 
 def income_decision(text, configured_share):
@@ -167,9 +168,9 @@ def income_followup(text, memory, binding, *, session=None, retry=False, classif
             and isinstance(unit, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,19}", unit)):
         if english:
             return (f"{decision}% of that deposit is {amount} {unit}. To review a quote, "
-                    "send the amount, currency and intended destination together.")
+                    "send the amount and both currencies for a conversion, or the amount, currency and destination for a transfer.")
         return (f"El {decision}% de ese depósito equivale a {amount} {unit}. Para revisar una cotización, "
-                "envíame el importe, la moneda y el destino juntos.")
+                "envíame el importe y ambas monedas para una conversión, o el importe, la moneda y el destino para una transferencia.")
     return ("I couldn’t verify the original amount again. What exact amount, currency and destination would you like "
             "to review?" if english else "No pude verificar de nuevo el importe original. "
             "¿Qué importe exacto, moneda y destino quieres revisar?")
@@ -188,6 +189,8 @@ def income_delivered(memory, binding, *, session):
     scope = connection_scope(memory, binding, session)
     if scope is None:
         return False
+    if spending_notice(database_path(memory.path), memory.profile, binding, session, memory.turn, delivered=True):
+        return True
     with closing(memory.connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("""SELECT q.language FROM income_questions q JOIN income_preferences p USING(profile)
@@ -206,16 +209,25 @@ def next_income_prompt(memory, binding, *, session=None, retry=False, background
     scope = connection_scope(memory, binding, session)
     if scope is None:
         return None
+    if session and background:
+        memory.bind_analytics(binding, session)
+        if memory.pending_alert():
+            return None
     owner = (memory.profile, scope)
     with closing(memory.connect()) as db, db:
         settings = db.execute("SELECT * FROM income_preferences WHERE profile=? AND scope=?", owner).fetchone()
-        if settings is None:
-            return None
-        prior = db.execute("SELECT share,language FROM income_questions WHERE profile=? AND turn=?",
-                           (memory.profile, memory.turn)).fetchone()
-        if prior:
-            return question(*prior)
+        if settings:
+            prior = db.execute("SELECT share,language FROM income_questions WHERE profile=? AND turn=?",
+                               (memory.profile, memory.turn)).fetchone()
+            if prior:
+                return question(*prior)
         if retry or background and awaiting_income_answer(db, memory.profile):
+            return None
+        if background:
+            notice = spending_notice(database_path(memory.path), memory.profile, binding, session, memory.turn)
+            if notice:
+                return notice
+        if settings is None:
             return None
         if settings["through"] is None:
             db.execute("UPDATE income_preferences SET through=? WHERE profile=? AND scope=? AND through IS NULL",

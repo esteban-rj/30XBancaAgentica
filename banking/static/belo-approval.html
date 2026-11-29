@@ -3,20 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>30X · Aprobar operación de belo</title>
+  <title data-en="BELOCITO · Review belo transaction">BELOCITO · Aprobar operación de belo</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/belocito-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <script src="/language.js" defer></script>
   <script src="/belo-approval.js" defer></script>
 </head>
 <body>
-  <header><div class="shell mast"><a href="/" class="brand">30X <span>Banking desk</span></a><span class="mode">Cuenta de belo</span></div></header>
+  <header><div class="shell mast">
+    <a href="/" class="brand"><img src="/belocito-logo.png" width="42" height="42" alt="">BELOCITO <span data-en="Account desk">Panel de cuenta</span></a>
+    <div class="mast-tools">
+      <span class="mode" id="account-mode" data-en="Owner access">Acceso del titular</span>
+      <label class="language"><span data-en="Language">Idioma</span>
+        <select id="language"><option value="es" lang="es">Español</option><option value="en" lang="en">English</option></select>
+      </label>
+    </div>
+  </div></header>
   <main class="shell">
-    <h1>Revisa tu operación</h1>
-    <p id="message" role="status" aria-live="polite">Abriendo tu sesión…</p>
+    <h1 id="view-heading" data-en="Review your transaction">Revisa tu operación</h1>
+    <p id="message" role="status" aria-live="polite" data-en="Opening your session…">Abriendo tu sesión…</p>
     <form id="owner-login" class="panel" method="post" hidden>
-      <label>Clave de acceso del titular<input name="owner_key" type="password" autocomplete="current-password" required></label>
-      <button>Iniciar sesión</button>
+      <label><span data-en="Owner access key">Clave de acceso del titular</span><input name="owner_key" type="password" autocomplete="current-password" required></label>
+      <button data-en="Sign in">Iniciar sesión</button>
     </form>
-    <section id="review" class="panel" aria-label="Detalles de la operación" hidden>
+    <section id="review" class="panel" aria-labelledby="view-heading" hidden>
       <div id="review-body"></div>
       <div id="decision-controls"></div>
     </section>

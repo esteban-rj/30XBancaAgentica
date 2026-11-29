@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
 from .linked_balances import LinkedBalanceWindow
 from .market import CHART_LINK
-from .intent import prepare_message, validate_intent
+from .intent import STAGING_COLLECTION_URI, STAGING_OPERATION_ID, prepare_message, validate_intent
 from .store import SENDER
 
 HELP_ES = "¿Qué necesitas?"
@@ -24,6 +25,8 @@ LINK = "Ask the account owner for a single-use pairing code. Send “link CODE�
 PAIRING_PROMPT = "Pide un código de vinculación al titular y envía «vincula CÓDIGO». / " + LINK
 MODEL_LINK = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b|/approve/)")
 BELO_OWNER_LINK = re.compile(r"^http://127\.0\.0\.1:8080/belo/approve/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$", re.M)
+STAGING_OWNER_LINK = re.compile(r"^http://127\.0\.0\.1:18080/belo/approve/" + STAGING_OPERATION_ID + "$", re.M)
+STAGING_COLLECTION_LINK = re.compile("^" + re.escape(STAGING_COLLECTION_URI) + STAGING_OPERATION_ID + "$", re.M)
 EXPLICIT_LINK = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|/approve/)")
 LIVE_BALANCE_ES = "\0belo.balance.es"
 LIVE_BALANCE_EN = "\0belo.balance.en"
@@ -94,6 +97,18 @@ def agent_delivery_marker(profile, event):
 
 def conversation_session(profile, generation):
     return hmac.digest(bytes.fromhex(profile), f"belocito:conversation:v1:{generation}".encode("ascii"), "sha256").hex()
+
+
+def contains_unregistered_links(answer, staging):
+    owner_pattern = STAGING_OWNER_LINK if staging else BELO_OWNER_LINK
+    remainder, owner_links = owner_pattern.subn("", answer)
+    remainder, chart_links = CHART_LINK.subn("", remainder)
+    collection_links = 0
+    if staging:
+        remainder, collection_links = STAGING_COLLECTION_LINK.subn("", remainder)
+    check_links = EXPLICIT_LINK if owner_links == 1 else MODEL_LINK
+    return (bool(check_links.search(remainder)) or owner_links + chart_links > 1
+            or bool(collection_links and (owner_links or chart_links)))
 
 
 class Channel:
@@ -239,7 +254,9 @@ class Channel:
     def conversation_reply(self, state, sender, message_id, kind, content, *, retry=False, session=None):
         command = content.casefold()
         owns_belo = self.agent is not None and bool(state.binding.get("belo_connector"))
-        safe_text, private_reference = prepare_message(content, allow_belo_reference=owns_belo)
+        staging = os.getenv("BANK_ENVIRONMENT") == "staging"
+        safe_text, private_reference = prepare_message(content, allow_belo_reference=owns_belo,
+                                                       allow_staging_collection=staging)
         if safe_text is None:
             return PROTECTED
         if self.agent is not None:
@@ -257,12 +274,8 @@ class Channel:
                 if private_reference:
                     context["private_reference"] = private_reference
                 answer = self.agent.respond(safe_text, binding, profile, turn, **context)
-            if answer:
-                without_owner_link, owner_links = BELO_OWNER_LINK.subn("", answer)
-                remainder, chart_links = CHART_LINK.subn("", without_owner_link)
-                check_links = EXPLICIT_LINK if owner_links == 1 else MODEL_LINK
-                if check_links.search(remainder) or owner_links + chart_links > 1:
-                    answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
+            if answer and contains_unregistered_links(answer, staging):
+                answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
             return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
                                          "/ BELOCITO is unavailable. Please try again."))
         spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))

@@ -1,316 +1,35 @@
-# 30X Agentic Banking
+<img src="banking/static/belocito-logo.png" alt="BELOCITO, a violet robot with a mint smile" width="120" height="120">
 
-**BELOCITO** is a banking assistant for a linked belo account on WhatsApp and optionally Telegram. Its [SOUL](gateway/SOUL.md) defines how it explains balances, remembers obligations and helps the owner plan.
+# BELOCITO
 
-[Architecture diagram](#architecture-diagram) · [Use case flows](#use-case-flows) · [Integration tests](#integration-tests) · [Fixes](#fixes) · [Agent guidelines](AGENTS.md) · [WhatsApp setup](docs/whatsapp.md) · [Telegram setup](docs/telegram.md) · [Connect your belo account](docs/belo-local.md) · [Pitch](docs/submission.md)
+**Your money, in your own words.** Send a message or a voice note. Ask what you have, remember what you owe, or decide what to do with your next deposit.
 
-| Status | Scope |
-| --- | --- |
-| 🟢 DONE | The Mac pairs WhatsApp, interprets text and voice with Hermes, and delivers live belo balances. Spending requires an authenticated owner decision on a provider quote. |
-| 🟢 DONE | Synthetic Telegram checks cover private pairing, text, voice, chat isolation and opted-in deposit notices. |
-| 🟢 DONE | The paired Telegram bot answers text and voice requests and delivers balances from the live belo connector in the owner's private chat. |
-| 🟢 DONE | Expanded authorization requests all 17 scopes published by belo. The connector reports the scopes granted to the account and the number of compatible chat tools. |
-| 🟠 PENDING | Make deposits into and withdrawals from savings vaults available in chat once belo grants write access and exposes a compatible operation for owner approval. |
-| 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
-| 🟠 PENDING | Compare the Telegram balance with the owner's belo app and verify an opted-in notice for a settled deposit. |
+![BELOCITO's account overview with fictional transactions and spending insights](docs/media/account-overview.webp)
 
-## Run BELOCITO on your Mac
+## Know what you can spend
 
-Docker Compose on the Mac runs the payments service, WhatsApp gateway and BELOCITO on Hermes. Start Docker on the Mac, open Terminal in this checkout and use the [local setup instructions](docs/whatsapp.md). To read a personal balance, also [authorize the belo connector](docs/belo-local.md). Keep the Mac awake while receiving WhatsApp messages.
+Ask for a spending report in Spanish or English, by text or voice. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
 
-Use the optional Compose profile to add a private Telegram chat alongside WhatsApp. The Telegram service polls the Bot API from the Mac and uses the same profile and running belo connector. [Telegram setup and pairing](docs/telegram.md)
+## Make your own money rules
 
-For a transfer, swap or Pix quote, open the review link on the Mac and sign in with the owner key from the private `.env`. The owner service stores its decision in SQLite. The connector submits only the reviewed quote.
+Tell BELOCITO “Let me know when I spend 15% more than last month.” Review your personal alerts and decide which ones to keep. When money arrives, ask how much you could convert. You review the amount and destination before approving a movement.
 
-## Architecture diagram
+![A tour of the BELOCITO dashboard using fictional accounts](docs/media/account-dashboard.gif)
 
-```mermaid
-flowchart TB
-    phone["Paired WhatsApp number"] <-->|"Messages and replies"| meta["Meta WhatsApp Cloud API"]
-    tgchat["Paired Telegram private chat"] <-->|"Messages and replies"| tgapi["Telegram Bot API"]
-    owner["Browser on the Mac"]
-    subgraph mac["Mac · Docker Compose"]
-        tunnel["Outbound HTTPS tunnel"] --> guard["Webhook route filter"]
-        guard -->|"GET or POST /whatsapp/webhook"| gw["WhatsApp gateway"]
-        gw <-->|"Chat request, reply or consented deposit check"| hermes["BELOCITO · Hermes"]
-        tg["Optional Telegram gateway"] <-->|"Chat request, reply or consented deposit check"| hermes
-        hermes <-->|"Up to six exchanges from the past 30 minutes"| recent["Conversation in RAM"]
-        hermes <-->|"Obligations, optional usage and deposit alerts"| memory[("SQLite · personal memory")]
-        pay["Authenticated owner UI"]
-        pay --> decisions[("SQLite · belo approval decisions")]
-        gw --> binding[("SQLite · channel pairing and delivery state")]
-        tg --> binding
-        hermes <-->|"Scoped reads and quote requests over private socket"| con["belo connector"]
-        pay -->|"Owner-approved decision over separate private socket"| con
-    end
-    hermes -->|"Requested or accepted market lookup"| fx["Frankfurter · official daily rates"]
-    phone -.->|"Optional chart viewed by the user"| tv["TradingView"]
-    meta -->|"Verify callback or deliver signed event"| tunnel
-    gw -->|"Reply via Graph API"| meta
-    tg <-->|"Outbound long polling and replies"| tgapi
-    owner -->|"Loopback owner sign-in"| pay
-    owner -->|"Loopback OAuth callback"| con
-    con <-->|"PKCE consent, granted scopes and MCP tool discovery"| belo["belo OAuth and MCP"]
-    gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
-    tg -.->|"Optional voice transcription"| openai
-    hermes <-->|"Interpret the message, select a tool and choose assets"| model["OpenAI · GPT-6.1 Terra"]
+## Try it with fictional money
+
+BelocitoSTG gives you two fictional accounts in a separate Telegram bot. Move money between them, create a travel vault, receive an income alert and practice exchanging part of a deposit. In the real account, the operations available to you depend on what belo grants. Currency research and chart links are available in both environments.
+
+## Launch
+
+From the project directory on a Mac with Docker Compose, initialize the settings.
+
+```sh
+python3 scripts/environment.py production setup
+python3 scripts/environment.py staging setup
 ```
 
-| Boundary | Behavior |
-| --- | --- |
-| Public webhook | The tunnel exposes the exact webhook path. Meta verifies it with a challenge. The gateway authenticates deliveries with the Meta app secret before processing sender commands. |
-| Mac owner | The browser opens the owner UI on loopback. The local owner key opens an HttpOnly session. Owner actions require its CSRF token. |
-| Owner approval | The owner service checks the phone binding and exact provider quote, then records an authenticated decision. |
-| WhatsApp and voice | The gateway checks the phone binding before it downloads a voice note. A personal balance is delivered as text. A chat response cannot approve a movement. |
-| Telegram and voice | The optional gateway checks the paired private chat and current owner binding. It sends text replies to both text messages and transcribed voice notes. |
-| Hermes | Hermes loads the SOUL and offers Terra the tools available for the paired user. Terra writes the reply. Hermes inserts verified balance values on the Mac. User messages, transcripts and relevant obligation details can reach OpenAI. |
-| belo | OAuth returns to Mac loopback. In an expanded session, the connector keeps the grant in memory and maps the granted scopes to validated account reads and quotes for Hermes. The separate loopback owner UI checks the current phone binding, safeguards the reviewed quote and submits approved movements. |
-
-### Local storage
-
-**SQLite stores each service’s state on the Mac.** The gateway volume holds channel pairings, delivery receipts and the Telegram polling position. The memory volume holds obligations, opt-in usage counters and deposit alert preferences. The owner volume retains authenticated quote decisions in `belo-decisions.sqlite3`. Compose reuses the volume named `wallet` so existing approval decisions stay available after upgrading. The running connector keeps the OAuth grant in memory.
-
-## Use case flows
-
-### How Hermes and the Python gateway handle a message
-
-The gateway authenticates Meta and checks the phone pairing. Hermes sends the message or transcript, recent context and available tools to Terra. Terra interprets the request and chooses whether to answer, ask for clarification or use a tool. The Mac verifies the tool, grant and arguments before reading an account. Local memory changes require explicit consent. Only the authenticated owner can approve a movement.
-
-```mermaid
-sequenceDiagram
-    participant W as WhatsApp
-    participant G as Python gateway
-    participant H as BELOCITO on Hermes
-    participant T as OpenAI Terra
-    participant C as Local belo connector
-    participant M as Local memory
-    W->>G: Signed text or voice message
-    opt Voice note
-        G->>G: Obtain transcript via OpenAI gpt-transcribe
-    end
-    G->>H: Text and private turn scope
-    H->>H: Load recent exchanges for this pairing and account session
-    opt Linked account with a current grant
-        H->>C: Discover available capabilities
-        C-->>H: Validated catalog for this grant
-    end
-    H->>T: SOUL, recent context, current request and scoped tools
-    alt Identity or general help
-        T-->>H: Compose a conversational answer
-    else Real balance
-        T-->>H: Select balance tool and requested assets or full portfolio
-        H->>C: Call the authenticated balance tool
-        C-->>H: Authoritative amounts from belo
-        H->>T: Result status and display marker
-        T-->>H: Compose the answer around the marker
-        H->>H: Insert exact reported amount
-    else Obligations and planning
-        T-->>H: Select relevant memory tool
-        alt Save request needs confirmation
-            H-->>G: Preview validated terms and ask for yes or no
-            G-->>W: Show the draft
-            W->>G: Natural confirmation or rejection by text or voice
-            G->>H: Decision from the same paired session
-            alt Yes
-                H->>M: Save the confirmed obligation
-                M-->>H: Saved record
-            else No
-                H->>H: Discard the draft
-            else Unclear or conditional
-                H->>H: Keep the draft available for clarification
-            end
-        else Read or apply an explicit change
-            H->>M: Read saved facts or apply the authorized change
-            M-->>H: Profile-scoped result
-            H->>T: Relevant tool results
-            T-->>H: Explain next steps
-        end
-    else Operation preview
-        T-->>H: Select a granted preview with exact terms
-        H->>C: Prepare quote
-        C-->>H: Quote and pending reference
-    end
-    H-->>G: Final answer
-    G-->>W: Deliver text
-```
-
-### Read your belo balance from WhatsApp
-
-Authorize `account:read` on the Mac and send the connector's pairing command from the linked phone. BELOCITO verifies the provider's tool catalog for that grant. Ask **“¿Cómo ando de ether y bitcoin?”** by text or voice. Terra resolves the names and requests those assets in one read. The Mac inserts the exact values returned by belo into the reply. An unreported asset is identified separately from a reported zero. [Mac setup and verification](docs/belo-local.md)
-
-### Use BELOCITO in a Telegram private chat
-
-Pair your Telegram account from Mac Terminal and complete the invitation in the bot's private chat. With the belo connector authorized, ask **“¿Qué saldo tengo en USDC?”** by text or voice. BELOCITO uses the same saved obligations and linked belo account as WhatsApp. Recent conversation context stays scoped to each chat. Review any payment quote in a browser on the Mac. [Telegram setup and verification](docs/telegram.md)
-
-### Use the expanded belo grant
-
-BELOCITO can list and inspect savings vaults when the grant includes vault reads. For deposits into a vault or withdrawals from one, the chat directs the owner to the vault in the belo app. Voice and text share the same recent context within the paired chat. Hermes keeps the vault topic and the guidance in memory for follow-ups and excludes the vault name and amount from that summary. [Managing savings vaults in belo](https://help.belo.app/es/articles/15588575-mis-alcancias)
-
-On the Mac, run `python3 -m scripts.connect_telegram_belo --expanded` for an already paired Telegram chat. The WhatsApp connector also accepts `--expanded`. Both request the 17 scopes in belo’s published catalog. Terminal shows the granted scopes, any missing scopes and the number of tools available in chat. Depending on the grant and live MCP catalog, either paired chat can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and prices, and transfer networks. To request a transfer, swap or Pix quote, specify its terms. The owner reviews the resulting quote on the Mac before any debit. [Telegram setup](docs/telegram.md) · [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
-
-```mermaid
-sequenceDiagram
-    participant W as Paired WhatsApp
-    participant H as BELOCITO on Hermes
-    participant C as Local connector
-    participant B as belo MCP
-    participant O as Mac owner UI
-    C->>B: Request expanded consent on Mac loopback
-    B-->>C: Granted scopes and authenticated tool catalog
-    W->>H: Request a quote by text or voice
-    H->>C: Validate and request a preview
-    C->>B: Preview the exact operation
-    B-->>C: Terms, expiry and transaction ID
-    C-->>W: Quote and local review link via gateway
-    O->>C: Load the quote for the current binding
-    alt Owner signs in, reviews and approves before expiry
-        O->>O: Record the one-shot decision in SQLite
-        O->>C: Submit the approval through the private socket
-        C->>B: Confirm the original transaction once
-        B-->>O: Status or separate approval in belo
-    else Owner rejects or quote expires
-        O->>O: Close the review
-    end
-```
-
-### Remember obligations and plan
-
-Try **“Recuerda mi arriendo de COP 800000 cada mes”**, then **“¿Qué me recomiendas para mis próximas obligaciones?”**. BELOCITO can read the facts you saved, explain which payments to prepare for and identify missing dates. To inspect or erase them, ask **“¿Qué obligaciones guardaste?”** or **“Borra mi memoria”**. Usage learning is optional. Ask **“Activa el aprendizaje de mis patrones de uso”** to enable aggregate counts, then **“¿Qué patrones de uso observas?”**. Observed queries and user-declared obligations are separate from bank transaction history. The direct balance permission does not supply a statement of past spending.
-
-For a request such as **“¿Me puedes registrar mi factura de energía por COP 72000 cada mes?”**, review the draft and reply in your own words. **“Sí, está bien”** saves it and **“Mejor no, descártala”** discards it. You can type or say your decision in the same chat. An ambiguous reply keeps the draft available for clarification. An unrelated follow-up closes it. Drafts expire after 30 minutes or when Hermes restarts. Confirmed obligations are saved in local SQLite.
-
-### Follow up in the same chat
-
-After a text or voice note, you can refer to something you just discussed. For example, say **“Estoy comparando los planes Cedro y Olivo”**, then ask **“¿Cómo se llamaba el segundo?”**. Hermes can send Terra up to six recent exchanges from the same linked session. Each exchange expires after 30 minutes. Hermes keeps the window in RAM and starts fresh after a restart or a change in account binding. It has no WhatsApp history to import when the window starts.
-
-For a balance follow-up such as **“¿Y en ETH?”**, Hermes can remember the subject and fetch the current amount from belo. Exact balances returned by belo stay out of the conversation window. Saving or deleting an obligation requires an explicit instruction in the current message.
-
-The gateway passes the current text or voice transcript to Hermes after screening it for credentials and private references. For later turns, Hermes summarizes exchanges that contain private details, including some amounts written or dictated by the user. For a vault movement, it retains the topic and its app instructions so a follow-up can refer to the request without resending its amount or vault name.
-
-Send **“Olvida esta conversación”** to clear the window. Obligations you explicitly saved remain in local SQLite. **“Borra mi memoria”** clears both kinds of memory.
-
-### Shared flow — identity and approval
-
-The WhatsApp gateway verifies the Meta signature and checks the phone pairing. The optional Telegram gateway checks the sender against its paired private chat and uses the same current owner binding. Chat can request a quote. The Mac owner page verifies the binding again and shows the exact terms for approval.
-
-### UC-01 · Pay a bill within budget
-
-🟠 PENDING · Automatic bill settlement with a category budget. The current account tools can prepare transfers or Pix quotes with explicit terms and owner review.
-
-### UC-02 · Save a share of income
-
-With an expanded grant, send **“activa avisos de ingresos al 10%”** (or omit the percentage) in the paired chat where you want the notices. While the Mac and updated connector are online, the gateway checks about every two minutes. WhatsApp checks run inside its 24-hour service window, and the optional Telegram gateway can keep checking without that cutoff. A deposit question can also appear in an eligible reply. Send **“desactiva avisos de ingresos”** to stop. After a notice, reply **“sí”** to calculate the configured share, or send **“20%”** to use a different percentage. BELOCITO rechecks the original deposit and shows the amount in its original currency. [Telegram deposit notices](docs/telegram.md#receive-deposit-notices)
-
-```mermaid
-flowchart LR
-    A["Owner opts in"] --> B["Start at opt-in time"]
-    B --> C["Poll linked deposits for the opted-in chat"]
-    C --> D{"New successful deposit?"}
-    D -->|Yes| E["Claim deposit once and ask about setting money aside"]
-    E --> F["Recheck deposit and calculate the requested share"]
-    F --> I["Owner specifies exact terms and destination"]
-    I --> G["Prepare supported quote"]
-    G --> H["Owner reviews exact terms on the Mac"]
-```
-
-🟠 PENDING · Delivery after the 24-hour WhatsApp service window closes requires a suitable approved template. Open the chat again to resume checks. Funding a vault requires a provider write capability.
-
-### UC-03 · Collect income and review an exchange
-
-🟠 PENDING · Automatic belopay collection links. For the manual flow, ask BELOCITO **how to create a belopay collection link**. It guides the owner to **belopay → Collect** in the mobile app. Enter the amount, currency and accepted methods, then share the link issued by belo. belopay documents a 24-hour lifetime. The personal connector catalog has no collection-link tool. [belopay collection guide](https://help.belo.app/en/articles/8441336-belopay-how-to-charge-your-customers-in-pesos-reais-or-cryptocurrencies)
-
-Ask **“¿Cuál es la tasa de ARS/COP?”** or **“¿Cómo cambió USD/COP este mes?”**. BELOCITO answers a specific request directly with the published rate or change, observation dates and source. When BELOCITO suggests checking the market during an exchange discussion, it asks first. For crypto it offers an official TradingView chart that the user opens. A belo swap quote requires a separate request. [Market data and supported sources](docs/market-data.md)
-
-```mermaid
-flowchart LR
-    A["User asks for a rate or historical change"] --> D{"Covered by daily rates?"}
-    S["BELOCITO suggests checking the market"] --> B["Ask whether to check"]
-    B -->|Decline| C["End lookup"]
-    B -->|Accept| D
-    D -->|Yes| E["Show dated rate or change"]
-    D -->|No| F["Open TradingView chart on the phone"]
-```
-
-### UC-04 · Review recurring charges
-
-BELOCITO stores obligations the owner explicitly confirms. The owner can ask to review them and compare with posted transactions. 🟠 PENDING · Automatic matching, card freezes and scheduled renewal notifications.
-
-## Integration tests
-
-Run the local scenarios with `python3 -B -m unittest discover -s tests`. Run project guardrails with `python3 scripts/check_project.py`.
-
-Run `python3 scripts/check_local_compose.py` with the project's Docker context to exercise the private Hermes service, payments and signed webhook delivery in an isolated Compose project using synthetic credentials.
-
-After rotating Meta credentials, run `docker compose exec -T gateway python -m gateway verify-meta` to check the configured number, access token and app secret against Meta. [Cutover steps](docs/whatsapp.md#switch-the-meta-callback)
-
-| ID | Scenario | Status |
-| --- | --- | --- |
-| IT-01 | Authenticate the owner and show the exact provider quote | 🟢 DONE |
-| IT-02 | Reject a mismatched account or expired quote | 🟢 DONE |
-| IT-03 | Keep concurrent and duplicate approval attempts idempotent | 🟢 DONE |
-| IT-04 | Reconcile the original provider reference after an uncertain result | 🟢 DONE |
-| IT-05 | Webhook signature, sender binding and disconnect with a simulated channel | 🟢 DONE |
-| IT-06 | Route a paired text or transcribed voice request to Hermes | 🟢 DONE |
-| IT-07 | Isolate deposit alerts by binding and ignore pre-existing history | 🟢 DONE |
-| IT-08 | Guide the owner through belopay collection in the mobile app | 🟢 DONE |
-| IT-09 | Ask for a yes or no before saving a recurring obligation | 🟢 DONE |
-| IT-10 | Authorized belo OAuth and tool discovery in the local connector container | 🟢 DONE |
-| IT-11 | Keep WhatsApp confirmation separate from provider approval | 🟢 DONE |
-| IT-12 | Public WhatsApp verification challenge, signed empty event and rejection of an unsigned event | 🟢 DONE |
-| IT-13 | Return account-linking instructions when a real account is unavailable | 🟢 DONE |
-| IT-14 | Return the real account balance for a paired voice note | 🟢 DONE |
-| IT-15 | Authorize belo on the Mac, opt in from the paired WhatsApp number and compare the reply to the same account in belo | 🟠 PENDING |
-| IT-16 | Verify the Meta phone credential and app-secret proof, receive an unpaired sender through the test WABA override and deliver the pairing prompt | 🟢 DONE |
-| IT-17 | Transcribe a synthetic Spanish balance request with OpenAI from the local gateway | 🟢 DONE |
-| IT-18 | Recognize a spoken BTC balance request, read the linked belo account and deliver the BTC-only reply to the paired phone | 🟢 DONE |
-| IT-19 | Interpret free-form text and a Spanish voice note with Hermes and OpenAI, and select the requested currency from a synthetic account | 🟢 DONE |
-| IT-20 | Interpret requests from the paired phone by text and by voice, read from the live belo connector and deliver the replies through WhatsApp | 🟢 DONE |
-| IT-21 | Introduce the assistant in the sender's language when a text or voice message asks who it is, without a balance lookup | 🟢 DONE |
-| IT-22 | Load BELOCITO's SOUL and use Terra to answer a text or transcribed voice message with the paired user's local memory | 🟢 DONE |
-| IT-23 | Save a synthetic obligation, use it in a later planning conversation and erase it; isolate profiles and opt-in usage counts | 🟢 DONE |
-| IT-24 | Discover the live read-only MCP capability directly from Hermes after loopback consent | 🟢 DONE |
-| IT-25 | Read the linked account through the new Hermes MCP client and deliver Terra's answer to the paired WhatsApp phone | 🟢 DONE |
-| IT-26 | Resolve a reference from a text message in a subsequent voice note and clear the recent conversation on request | 🟢 DONE |
-| IT-27 | Select multiple assets by name in text and a different asset in a follow-up voice note through the authorized balance tool of a synthetic account | 🟢 DONE |
-| IT-28 | Reject requests for retired wallet tools without returning a fabricated balance | 🟢 DONE |
-| IT-29 | Prepare a monthly obligation, interpret natural decisions by text or voice, and preserve the draft when the reply changes its terms | 🟢 DONE |
-| IT-30 | Discover granted belo capabilities and isolate the chat socket from the owner confirmation socket | 🟢 DONE |
-| IT-31 | Review a synthetic belo quote, require authenticated owner approval and reconcile the original ID after an uncertain result | 🟢 DONE |
-| IT-32 | Verify a live belo transfer, swap or Pix settlement after explicit owner approval | 🟠 PENDING |
-| IT-33 | Return a requested market reference directly and wait for confirmation when the agent suggests a lookup | 🟢 DONE |
-| IT-34 | Verify a new deposit and delivery against a real account after onboarding the updated connector | 🟠 PENDING |
-| IT-35 | Issue a live belopay collection link from an authorized merchant integration | 🟠 PENDING |
-| IT-36 | Poll opted-in deposits inside the signed WhatsApp service window with a synthetic provider and transport | 🟢 DONE |
-| IT-37 | Route paired Telegram text and voice notes through the shared Hermes client contract, reuse the profile and isolate chat context with a synthetic transport | 🟢 DONE |
-| IT-38 | Pair the live Telegram bot and receive text replies to typed requests and real voice notes in the paired private chat | 🟢 DONE |
-| IT-39 | Move opted-in deposit notices from WhatsApp to Telegram, deliver once after the WhatsApp service window and block delivery if the pair changes during the check, using a synthetic provider and transport | 🟢 DONE |
-| IT-40 | Verify a settled deposit and opted-in delivery to the paired Telegram chat with the live belo connector | 🟠 PENDING |
-| IT-41 | Compare a balance returned in the paired Telegram chat with the same account in belo using the live connector | 🟠 PENDING |
-| IT-42 | Authorize the expanded connector for the paired Telegram owner on the Mac and discover the granted read and proposal tools | 🟢 DONE |
-| IT-43 | Follow a vault movement request by voice with a text acknowledgement in the same chat, preserving the topic and keeping the amount private | 🟢 DONE |
-| IT-44 | Request the 17 published scopes, accept partial grants, report missing scopes and count compatible chat tools | 🟢 DONE |
-
-## Fixes
-
-| Status | Work |
-| --- | --- |
-| 🟢 DONE | Direct vault movements to the belo app on the first request and carry that guidance into follow-ups. |
-| 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
-| 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
-| 🟢 DONE | Check the original operation reference when retrying an owner decision. |
-| 🟢 DONE | Serve Meta's HTTPS verification challenge through the Mac's webhook-only tunnel. |
-| 🟢 DONE | Transcribe a Spanish balance request with OpenAI and recognize punctuation in spoken balance queries. |
-| 🟢 DONE | Deliver the live BTC balance to the paired phone after a spoken WhatsApp request. |
-| 🟢 DONE | Use Hermes and OpenAI to interpret paired text and voice requests and select a reported currency by its code. |
-| 🟢 DONE | Answer questions about the assistant's identity and capabilities in the user’s language. Greetings ask what the person needs. |
-| 🟢 DONE | Load the BELOCITO persona, discover authorized tools at runtime and let Terra compose ordinary WhatsApp replies. |
-| 🟢 DONE | The Mac completes loopback consent with `account:read` and recognizes the read-only `belo_get_balances` tool in the authenticated catalog. |
-| 🟢 DONE | Deliver live belo balances to the paired WhatsApp phone after a text request. |
-| 🟢 DONE | Share recent context across text and voice for the same linked session and fetch fresh balances on follow-up. |
-| 🟢 DONE | Let Terra select account reads and the requested assets from ordinary WhatsApp messages. Keep OAuth grants, validated proposal terms and payment approval in their respective services. |
-| 🟢 DONE | Show an obligation draft and recognize ordinary confirmations and refusals by text or voice. |
-| 🟢 DONE | Expose authorized belo reads and previews while routing all live debit confirmations through the local owner approval page. |
-| 🟢 DONE | Verify private pairing and live text delivery through the optional Telegram gateway for typed requests and voice notes. |
-| 🟠 PENDING | Restore live transfer-network and deposit-address lookups for USDT through the expanded connector. |
-
-Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
+1. Set `HERMES_OPENAI_API_KEY` in the private `.env`. Add `OPENAI_TRANSCRIPTION_API_KEY` for voice. Both environments use these settings. On this project's Colima installation, select Docker with `export DOCKER_CONTEXT=colima-banca`.
+2. Set `STAGING_TELEGRAM_BOT_TOKEN` in `.env.staging` to the dedicated bot's token. The default username is `BelocitoSTGBot`. For another staging bot, set `STAGING_TELEGRAM_USERNAME` there too.
+3. Run `python3 scripts/environment.py staging up`. Open the [staging dashboard on your Mac](http://127.0.0.1:18080) and enter `STAGING_OWNER_SECRET` from `.env.staging` in **Owner access key**. To use Telegram, send `/start` to [BelocitoSTG](https://t.me/BelocitoSTGBot), run `python3 scripts/environment.py staging link YOUR_TELEGRAM_ID` using the ID it returns, and send the invitation in that private chat.
+4. For your real account, configure the production channel credentials in `.env`, run `python3 scripts/environment.py production up` and authorize the Mac connector. [Production setup](docs/whatsapp.md) · [Telegram pairing](docs/telegram.md) · [Authorize belo](docs/belo-local.md) · [Owner dashboard](http://127.0.0.1:8080) · [Architecture and staging scenarios](docs/ARCHITECTURE.md)
