@@ -143,6 +143,8 @@ Pair your Telegram account from Mac Terminal and complete the invitation in the 
 
 ### Use the expanded belo grant
 
+BELOCITO can list and inspect savings vaults when the grant includes vault reads. For deposits into a vault or withdrawals from one, the chat directs the owner to the vault in the belo app. Voice and text share the same recent context within the paired chat. Hermes keeps the vault topic and the guidance in memory for follow-ups and excludes the vault name and amount from that summary. [Managing savings vaults in belo](https://help.belo.app/es/articles/15588575-mis-alcancias)
+
 On the Mac, run `python3 -m scripts.connect_telegram_belo --expanded` for an already paired Telegram chat. The WhatsApp connector also accepts `--expanded`. Both request the ten supported scopes. Depending on the grant and live MCP catalog, either paired chat can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and prices, and transfer networks. To request a transfer, swap or Pix quote, specify its terms. The owner reviews the resulting quote on the Mac before any debit. [Telegram setup](docs/telegram.md) · [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
 
 ```mermaid
@@ -179,6 +181,8 @@ For a request such as **“¿Me puedes registrar mi factura de energía por COP 
 After a text or voice note, you can refer to something you just discussed. For example, say **“Estoy comparando los planes Cedro y Olivo”**, then ask **“¿Cómo se llamaba el segundo?”**. Hermes can send Terra up to six recent exchanges from the same linked session. Each exchange expires after 30 minutes. Hermes keeps the window in RAM and starts fresh after a restart or a change in account binding. It has no WhatsApp history to import when the window starts.
 
 For a balance follow-up such as **“¿Y en ETH?”**, Hermes can remember the subject and fetch the current amount from belo. Exact balances returned by belo stay out of the conversation window. Saving or deleting an obligation requires an explicit instruction in the current message.
+
+The gateway passes the current text or voice transcript to Hermes after screening it for credentials and private references. For later turns, Hermes summarizes exchanges that contain private details, including some amounts written or dictated by the user. For a vault movement, it retains the topic and its app instructions so a follow-up can refer to the request without resending its amount or vault name.
 
 Send **“Olvida esta conversación”** to clear the window. Obligations you explicitly saved remain in local SQLite. **“Borra mi memoria”** clears both kinds of memory.
 
@@ -280,11 +284,13 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-40 | Verify a settled deposit and opted-in delivery to the paired Telegram chat with the live belo connector | 🟠 PENDING |
 | IT-41 | Compare a balance returned in the paired Telegram chat with the same account in belo using the live connector | 🟠 PENDING |
 | IT-42 | Authorize the expanded connector for the paired Telegram owner on the Mac and discover the granted read and proposal tools | 🟢 DONE |
+| IT-43 | Follow a vault movement request by voice with a text acknowledgement in the same chat, preserving the topic and keeping the amount private | 🟢 DONE |
 
 ## Fixes
 
 | Status | Work |
 | --- | --- |
+| 🟢 DONE | Direct vault movements to the belo app on the first request and carry that guidance into follow-ups. |
 | 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Check the original operation reference when retrying an owner decision. |
