@@ -1,6 +1,6 @@
 # Connect belo to BELOCITO in WhatsApp
 
-Authorize belo on the Mac and keep the connector running while you use BELOCITO. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. An expanded session keeps the belo access token in the connector's memory and separates the chat tools from owner approval. [WhatsApp balance flow](../README.md#read-your-belo-balance-from-whatsapp)
+Authorize belo on the Mac and keep the connector running while you use BELOCITO. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. An expanded session keeps the belo access token in the connector's memory and separates the chat tools from owner approval. [WhatsApp balance flow](ARCHITECTURE.md#read-your-belo-balance-from-whatsapp)
 
 ## Authorize the connector on your Mac
 

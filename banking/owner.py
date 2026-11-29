@@ -30,14 +30,17 @@ class ComposeAccess:
     cookie_name = "bank_local_owner"
     session_seconds = 1800
 
-    def __init__(self, owner_secret, clock=time.time):
+    def __init__(self, owner_secret, clock=time.time, *, staging=False):
         if not isinstance(owner_secret, str) or len(owner_secret.encode()) < 32:
             raise ValueError("Provision an owner secret of at least 32 bytes")
         self.secret = owner_secret.encode()
         self.clock = clock
+        self.namespace = "staging." if staging else ""
+        if staging:
+            self.cookie_name += "_staging"
 
     def _sign(self, text):
-        return hmac.new(self.secret, text.encode("ascii"), hashlib.sha256).hexdigest()
+        return hmac.new(self.secret, (self.namespace + text).encode("ascii"), hashlib.sha256).hexdigest()
 
     def login(self, key):
         if not isinstance(key, str) or not hmac.compare_digest(key.encode(), self.secret):

@@ -4,4 +4,4 @@ BELOCITO helps a person manage their linked belo account by text or voice on Wha
 
 Try asking **“¿Cuánto ether tengo?”**, then **“Recuérdame la factura de energía cada mes”** with the amount and currency. To collect a payment, BELOCITO guides the owner to belopay in the mobile app. The Mac owner page handles decisions on transfers, swaps and Pix quotes.
 
-[Architecture and use cases](../README.md#use-case-flows)
+[Architecture and use cases](ARCHITECTURE.md#use-case-flows)

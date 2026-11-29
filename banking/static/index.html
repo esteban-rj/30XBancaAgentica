@@ -1,16 +1,123 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>30X · Aprobar operación de belo</title>
-  <link rel="stylesheet" href="/style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>BELOCITO · Account overview</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
 </head>
 <body>
-  <header><div class="shell mast"><a href="/" class="brand">30X <span>Banking desk</span></a><span class="mode">Cuenta de belo</span></div></header>
-  <main class="shell">
-    <h1>Aprobaciones de belo</h1>
-    <p>Abre el enlace que te envía BELOCITO por WhatsApp para revisar la cotización y decidir si la apruebas.</p>
-  </main>
+  <a class="skip-link" href="#main">Skip to account overview</a>
+  <div id="welcome" class="welcome">
+    <div class="welcome-card">
+      <div class="brand welcome-brand"><b class="brand-mark">30X</b><span>BELOCITO</span></div>
+      <h1>Your account desk</h1>
+      <p id="welcome-message" role="status">Checking your owner session…</p>
+      <form id="owner-login" method="post" hidden>
+        <label for="owner-key">Owner access key</label>
+        <input id="owner-key" name="owner_key" type="password" autocomplete="current-password" required>
+        <button class="button primary" type="submit">Sign in <span aria-hidden="true">→</span></button>
+      </form>
+    </div>
+  </div>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="BELOCITO overview"><b class="brand-mark">30X</b><span>BELOCITO</span></a>
+      <nav class="navigation" aria-label="Account sections">
+        <a href="#overview" aria-current="location"><span class="menu-icon overview-icon" aria-hidden="true">◈</span> Overview</a>
+        <a href="#transactions"><span class="menu-icon" aria-hidden="true">≋</span> Transactions</a>
+        <a href="#obligations"><span class="menu-icon" aria-hidden="true">▤</span> Obligations</a>
+        <a href="#anomalies"><span class="menu-icon" aria-hidden="true">△</span> Anomalies</a>
+        <a href="#skills"><span class="menu-icon" aria-hidden="true">✦</span> Saved skills</a>
+      </nav>
+      <div class="session">
+        <span class="session-dot" aria-hidden="true"></span>
+        <div><strong>Owner session</strong><small>Local account access</small></div>
+        <button id="logout" type="button" title="Sign out" aria-label="Sign out">↪</button>
+      </div>
+    </aside>
+
+    <main id="main" class="main">
+      <header id="overview" class="heading">
+        <div>
+          <div class="context"><span>BELOCITO</span><span class="context-divider" aria-hidden="true"></span><span>Account desk</span></div>
+          <h1>Account overview</h1>
+          <p id="connection-status" class="connection-status"></p>
+        </div>
+        <div class="toolbar">
+          <span id="environment" class="environment" hidden>Staging · Synthetic data</span>
+          <label id="month-control" class="month-control" hidden><select id="report-month" aria-label="Reporting month"></select></label>
+          <button id="refresh" class="button refresh" type="button"><span aria-hidden="true">↻</span> Refresh</button>
+        </div>
+      </header>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div class="summary-grid">
+        <section class="card spending" aria-labelledby="spending-title">
+          <header class="card-header">
+            <div><p id="period" class="eyebrow"></p><h2 id="spending-title">Spending</h2></div>
+            <label id="currency-control" class="currency-control" hidden><span>Currency</span><select id="currency" aria-label="Report currency"></select></label>
+          </header>
+          <div class="spend-value"><strong id="monthly-current">—</strong><span id="monthly-currency"></span></div>
+          <p id="monthly-comparison" class="comparison"></p>
+          <div id="daily-chart" class="daily-chart" role="img" hidden><div id="daily-bars" class="daily-bars" aria-hidden="true"></div></div>
+          <div id="daily-axis" class="daily-axis" aria-hidden="true" hidden></div>
+          <p id="spending-empty" class="empty chart-empty" hidden></p>
+        </section>
+
+        <section class="card categories" aria-labelledby="categories-title">
+          <header class="card-header"><div><p class="eyebrow">Monthly total</p><h2 id="categories-title">Spend by category</h2></div><span class="card-symbol" aria-hidden="true">◫</span></header>
+          <ul id="category-list" class="category-list"></ul>
+          <p id="category-empty" class="empty" hidden></p>
+        </section>
+      </div>
+
+      <div class="detail-grid">
+        <section id="transactions" class="card transactions" aria-labelledby="transactions-title">
+          <header class="card-header transaction-header">
+            <div><h2 id="transactions-title">Recent transactions</h2><p id="transaction-count" class="subtle"></p></div>
+            <div class="filters" role="group" aria-label="Filter transactions by direction">
+              <button type="button" data-direction="all" aria-pressed="true">All</button>
+              <button type="button" data-direction="income" aria-pressed="false">In</button>
+              <button type="button" data-direction="expense" aria-pressed="false">Out</button>
+            </div>
+          </header>
+          <div class="table-frame">
+            <table id="transaction-table">
+              <thead><tr><th scope="col">Category</th><th scope="col">Date</th><th scope="col">Amount</th></tr></thead>
+              <tbody id="transaction-rows"></tbody>
+            </table>
+          </div>
+          <p id="transaction-empty" class="empty" hidden></p>
+          <div id="transaction-pages" class="transaction-pages" aria-label="Transaction pages" hidden>
+            <button type="button" id="transaction-prev" class="button small-button">Previous</button>
+            <span id="transaction-page"></span>
+            <button type="button" id="transaction-next" class="button small-button">Next</button>
+          </div>
+        </section>
+
+        <div class="memory-cards">
+          <section id="obligations" class="card obligations" aria-labelledby="obligations-title">
+            <header class="card-header"><h2 id="obligations-title">Obligations</h2><span class="card-symbol" aria-hidden="true">▤</span></header>
+            <ul id="obligation-list" class="item-list"></ul>
+            <p id="obligation-empty" class="empty" hidden></p>
+          </section>
+          <section id="anomalies" class="card anomalies" aria-labelledby="anomalies-title">
+            <header class="card-header"><h2 id="anomalies-title">Spending anomalies</h2><span class="card-symbol warning-symbol" aria-hidden="true">△</span></header>
+            <ul id="anomaly-list" class="item-list"></ul>
+            <p id="anomaly-empty" class="empty" hidden></p>
+            <button id="anomaly-toggle" class="button small-button item-toggle" type="button" aria-controls="anomaly-list" aria-expanded="false" hidden></button>
+          </section>
+          <section id="skills" class="card skills" aria-labelledby="skills-title">
+            <header class="card-header"><h2 id="skills-title">Saved skills</h2><span class="card-symbol skill-symbol" aria-hidden="true">✦</span></header>
+            <ul id="skill-list" class="item-list"></ul>
+            <p id="skill-empty" class="empty" hidden></p>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
 </body>
 </html>

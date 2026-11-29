@@ -7,11 +7,19 @@ const controls = byId("decision-controls");
 const quoteId = location.pathname.split("/").pop();
 const path = "/api/belo/approvals/" + encodeURIComponent(quoteId);
 let csrf = "";
+let staging = false;
 
 const operations = {
   belo_preview_transfer: "Transferencia",
   belo_preview_swap: "Cambio de moneda",
   belo_preview_pix_payout: "Pago Pix",
+  belo_preview_create_vault: "Crear bóveda",
+  belo_preview_fund_vault: "Depositar en bóveda",
+  belo_preview_withdraw_vault: "Retirar de bóveda",
+  belo_preview_set_card_status: "Cambiar estado de tarjeta",
+  belo_preview_payment: "Pagar a comercio",
+  belo_preview_pay_collection_link: "Pagar cobro simulado",
+  belo_preview_create_end_user: "Registrar usuario",
 };
 const states = {
   awaiting_approval: "Abre belo para revisar y aprobar o rechazar la operación.",
@@ -20,7 +28,7 @@ const states = {
   success: "Belo confirmó la operación.",
   failed: "Belo informa que la operación falló.",
   unknown: "Belo aún no confirma el resultado. Consulta el estado antes de intentar otra operación.",
-  expired: "El plazo de esta operación venció. Solicita una nueva cotización en WhatsApp.",
+  expired: "El plazo de esta operación venció. Solicita una nueva cotización en tu chat.",
   rejected: "La operación fue rechazada.",
 };
 
@@ -84,7 +92,12 @@ function render(result) {
     controls.append(action("Aprobar esta cotización", decide("approve")), action("Rechazar", decide("reject"), "secondary"));
     return;
   }
-  title.textContent = states[result.status] || states.unknown;
+  const simulatedStates = {
+    success: "El simulador completó la operación con fondos ficticios.",
+    processing: "El simulador está procesando tu decisión.",
+    unknown: "Consulta de nuevo el estado de la operación simulada.",
+  };
+  title.textContent = (staging && simulatedStates[result.status]) || states[result.status] || states.unknown;
   if (result.approval_url) {
     const link = element("a", "Revisar en belo");
     link.href = result.approval_url;
@@ -106,6 +119,8 @@ async function refresh() {
 async function openSession(data) {
   const session = data === undefined ? await request("/api/session") : await request("/api/login", data);
   csrf = session.csrf;
+  staging = session.environment === "staging";
+  byId("account-mode").textContent = staging ? "Staging · Dinero ficticio" : "Cuenta de belo";
   form.hidden = true;
   await refresh();
 }

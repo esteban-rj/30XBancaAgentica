@@ -60,3 +60,38 @@ def income_share(token, message):
                 share = format(Decimal(amount) * message["share"] / 100, "f")
             return {"amount": share.rstrip("0").rstrip(".") if "." in share else share, "currency": unit}
     return {}
+
+
+def analytics_page(token, message):
+    if message.keys() != {"op", "from", "to", "page"}:
+        raise ValueError("Invalid analytics history request.")
+    args = arguments_for(HISTORY, {"from": message["from"], "to": message["to"], "page": message["page"],
+                                   "limit": PAGE_SIZE})
+    start, end = instant(args["from"]), instant(args["to"])
+    payload = belo.call_advertised(token, HISTORY, args, mode="read")
+    pagination = payload.get("pagination")
+    if not isinstance(pagination, dict) or pagination.get("currentPage") != args["page"]:
+        raise ValueError("Invalid analytics history page.")
+    next_page = pagination["nextPage"]
+    if next_page is not None and (type(next_page) is not int or next_page != args["page"] + 1):
+        raise ValueError("Invalid analytics history cursor.")
+    transactions = []
+    directions = {"deposit": "income", "withdrawal": "expense", "pix_payout": "expense", "swap": "exchange"}
+    for row in sequence(payload.get("data"), PAGE_SIZE):
+        if not isinstance(row, dict) or row.get("status") != "success":
+            continue
+        created = instant(row.get("createdAt"))
+        if not start <= created <= end:
+            continue
+        kind = row.get("type")
+        direction = directions.get(kind, "other")
+        if kind == "transfer" and isinstance(row.get("direction"), str):
+            direction = {"incoming": "income", "credit": "income", "outgoing": "expense",
+                         "debit": "expense"}.get(row["direction"].casefold(), "other")
+        if row.get("amount") is None or row.get("currency") is None:
+            continue
+        transactions.append({"id": hashlib.sha256(reference(row.get("id")).encode("ascii")).hexdigest(),
+                             "date": created.date().isoformat(), "occurred_at": created.isoformat(), "amount": positive(row["amount"]),
+                             "currency": currency(row["currency"]), "direction": direction,
+                             "category": kind if kind in (*directions, "transfer") else "other"})
+    return {"transactions": transactions, "next": next_page}

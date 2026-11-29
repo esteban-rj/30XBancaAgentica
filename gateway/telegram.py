@@ -39,6 +39,9 @@ def main():
     try:
         api = TelegramAPI(os.environ.get("TELEGRAM_BOT_TOKEN", ""))
         identity = api.identify()
+        expected = os.environ.get("TELEGRAM_EXPECTED_USERNAME")
+        if expected and expected.casefold() != identity["username"].casefold():
+            raise ValueError("This bot does not match the configured environment.")
         key = os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip()
         transcriber = OpenAIDirectTranscriber(key) if key else None
         agent = BelocitoClient(os.environ["HERMES_AGENT_URL"], audit=audit_event, channel="telegram")

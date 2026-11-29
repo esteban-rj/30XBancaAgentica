@@ -24,12 +24,14 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests
 
-  local-compose:
+  staging-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify local payments, private Hermes and webhook ingress
+      - name: Verify the staging ledger, owner approvals, analytics, dashboard and Hermes
+        run: python3 scripts/environment.py staging test
+      - name: Check private ingress and model contracts with isolated staging fixtures
         run: python3 scripts/check_local_compose.py

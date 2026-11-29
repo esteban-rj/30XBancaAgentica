@@ -13,7 +13,7 @@ from .intent import CONTROL, SECRET
 
 IDENTIFIER = re.compile(r"[0-9a-f]{64}")
 TOPIC = re.compile(r"(?:balance(?::(?=[A-Z0-9]{2,12}$)(?=[A-Z0-9]*[A-Z])[A-Z0-9]+)?"
-                   r"|obligations|usage|vault_movement:(?:es|en))")
+                   r"|obligations|usage|alerts|vault_movement:(?:es|en))")
 TEXT_LIMIT = 4096
 
 

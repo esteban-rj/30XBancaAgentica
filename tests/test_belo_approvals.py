@@ -160,7 +160,7 @@ class BeloApprovalsTest(unittest.TestCase):
                 return response.status, body, response.getheader("Set-Cookie")
 
         service = {"Authorization": "Bearer " + GATEWAY}
-        self.assertIn(b"Aprobaciones de belo", call("/")[1])
+        self.assertIn(b"Account overview", call("/")[1])
         for path in ("/api/state", "/api/proposals", "/api/budget", "/approve/retired"):
             self.assertEqual(call(path)[0], 404)
             self.assertEqual(call(path, {})[0], 404)

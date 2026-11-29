@@ -20,6 +20,13 @@ SECRET = re.compile(
 )
 OPAQUE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")
 REFERENCE_ALIAS = "provided-operation-reference"
+STAGING_COLLECTION_SCHEME = "belo-staging://"
+STAGING_COLLECTION_URI = STAGING_COLLECTION_SCHEME + "collect/"
+STAGING_OPERATION_ID = r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+STAGING_COLLECTION_REFERENCE = re.compile(
+    r"(?<![^\s\"'«(])" + re.escape(STAGING_COLLECTION_URI) + f"({STAGING_OPERATION_ID})"
+    r"(?=$|\s|[.,!?;:)\"'»]+(?=\s|$))"
+)
 BELO_PRIVATE_REFERENCE = re.compile(
     r"(?:[a-fA-F0-9]{24}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
     r"|0x[a-fA-F0-9]{40}|(?:bc1|lnbc)[a-z0-9]{20,200}|[1-9A-HJ-NP-Za-km-z]{26,44}"
@@ -33,14 +40,29 @@ EXCHANGE_OR_TRANSFER = re.compile(
     r"transfi[ée]r\w*|transfer\w*|paga|pagar|pay|buy|sell|compra|vende)\b", re.I)
 
 
-def prepare_message(text, *, allow_belo_reference=False):
-    if CONTROL.search(text) or SECRET.search(text) or re.fullmatch(r"\s*\d[\d -]{2,10}\d\s*", text):
+def prepare_message(text, *, allow_belo_reference=False, allow_staging_collection=False):
+    collection = None
+    checked = text
+    if STAGING_COLLECTION_SCHEME in text.casefold():
+        if not allow_staging_collection or not allow_belo_reference:
+            return None, None
+        collection = STAGING_COLLECTION_REFERENCE.search(text)
+        if collection is None or REFERENCE_ALIAS in text:
+            return None, None
+        checked = text[:collection.start()] + " collection " + text[collection.end():]
+        if STAGING_COLLECTION_SCHEME in checked.casefold():
+            return None, None
+    if CONTROL.search(checked) or SECRET.search(checked) or re.fullmatch(r"\s*\d[\d -]{2,10}\d\s*", checked):
         return None, None
-    opaque = [token for token in OPAQUE.findall(text)
-              if re.search(r"[0-9_-]", token) or token == text.strip() or
+    opaque = [token for token in OPAQUE.findall(checked)
+              if re.search(r"[0-9_-]", token) or token == checked.strip() or
               re.fullmatch(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{48})", token) or
               (allow_belo_reference and BELO_PRIVATE_REFERENCE.fullmatch(token)) or
               (len(token) in (32, 43, 64) and len(re.findall(r"(?<=[a-z])[A-Z]", token)) >= 5)]
+    if collection:
+        if opaque:
+            return None, None
+        return text[:collection.start()] + REFERENCE_ALIAS + text[collection.end():], collection[1]
     if not opaque:
         return text, None
     if len(opaque) != 1 or REFERENCE_ALIAS in text:
