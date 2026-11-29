@@ -13,6 +13,7 @@ from pathlib import Path
 
 from banking import hermes_mcp
 from banking.belo_capabilities import currency, instant, positive, text_value
+from banking.recurring_fixture import PLANS
 
 
 KEY = re.compile(r"[0-9a-f]{64}")
@@ -42,6 +43,7 @@ MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 BOGOTA = timezone(timedelta(hours=-5))
 STAGING_HISTORY_MONTHS = 12
 STAGING_HISTORY_VERSION = 1
+SUBSCRIPTION_MERCHANTS = tuple(merchant for merchant, plan in PLANS.items() if plan[0] == "subscription")
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS environment (id INTEGER PRIMARY KEY CHECK(id=1), source TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imports (
@@ -335,12 +337,26 @@ def baseline_stats(rows):
     return thresholds
 
 
-def spending_report(db, scope, today):
+def spending_filter(category):
+    if category is None:
+        return "", ()
+    if category == "subscriptions":
+        placeholders = ",".join("?" for _ in SUBSCRIPTION_MERCHANTS)
+        return f" AND merchant IN ({placeholders})", SUBSCRIPTION_MERCHANTS
+    if not isinstance(category, str) or category not in CATEGORY_LABELS:
+        raise ValueError("Unknown spending category.")
+    return " AND category=?", (category,)
+
+
+def spending_report(db, scope, today, *, spending_category=None):
     current_start = month_start(today).isoformat()
     previous_start = month_start(today, -1).isoformat()
-    rows = db.execute("""SELECT date,currency,amount,category FROM movements WHERE scope=? AND direction='expense'
-                         AND date BETWEEN ? AND ? ORDER BY date,id""",
-                      (scope, month_start(today, -3).isoformat(), today.isoformat())).fetchall()
+    condition, category_args = spending_filter(spending_category)
+    grouping = "merchant" if spending_category == "subscriptions" else "category"
+    rows = db.execute(f"""SELECT date,currency,amount,{grouping} AS category FROM movements
+                          WHERE scope=? AND direction='expense' AND date BETWEEN ? AND ? {condition}
+                          ORDER BY date,id""",
+                      (scope, month_start(today, -3).isoformat(), today.isoformat(), *category_args)).fetchall()
     current = [row for row in rows if row["date"] >= current_start]
     previous = [row for row in rows if previous_start <= row["date"] < current_start]
     with localcontext() as context:
@@ -380,7 +396,8 @@ def check_month(value):
     return date.fromisoformat(value + "-01")
 
 
-def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=None, month=None, active_sessions=None):
+def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=None, month=None, active_sessions=None,
+                       spending_category=None):
     scope = account_scope(profile, binding)
     today = today or datetime.now(timezone.utc).date()
     requested = check_month(month) if month is not None else None
@@ -388,6 +405,9 @@ def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=No
     empty = {"as_of": None, "source": None, "transactions": [], "skills": [], "monthly": [], "daily": [],
              "categories": [], "anomalies": [], "period": period.strftime("%Y-%m"),
              "previous_period": month_start(period, -1).strftime("%Y-%m"), "months": []}
+    condition, category_args = spending_filter(spending_category)
+    if spending_category is not None:
+        empty["category_available"] = False
     if not Path(path).is_file():
         return empty
     with closing(open_database(path, readonly=True, expected_source=expected_source)) as db, db:
@@ -411,12 +431,24 @@ def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=No
         earliest = requested.isoformat() if requested else state["first_day"]
         staging = result["source"] == "staging"
         has_merchant = staging and "merchant" in {row[1] for row in db.execute("PRAGMA table_info(movements)")}
+        if spending_category == "subscriptions":
+            if not has_merchant:
+                return result
+            named = db.execute("""SELECT DISTINCT merchant FROM movements WHERE scope=? AND direction='expense'
+                                  AND date BETWEEN ? AND ? AND merchant IS NOT NULL""",
+                               (scope, month_start(last_day, -1).isoformat(), last_day.isoformat()))
+            if not any(row["merchant"] in PLANS for row in named):
+                return result
+        if spending_category is not None:
+            result["category_available"] = True
+            condition = " AND direction='expense'" + condition
         recent = db.execute(f"""SELECT date,amount,currency,direction,category{',merchant' if has_merchant else ''}
-                                FROM movements WHERE scope=? AND date BETWEEN ? AND ?
+                                FROM movements WHERE scope=? AND date BETWEEN ? AND ? {condition}
                                 ORDER BY date DESC,occurred_at DESC,id LIMIT ?""",
-                            (scope, earliest, last_day.isoformat(), 250 if staging else 50))
+                            (scope, earliest, last_day.isoformat(), *category_args, 250 if staging else 50))
         transactions = [{name: value for name, value in dict(row).items() if value is not None} for row in recent]
-        return {**result, **spending_report(db, scope, last_day), "transactions": transactions}
+        return {**result, **spending_report(db, scope, last_day, spending_category=spending_category),
+                "transactions": transactions}
 
 
 def list_skills(db, scope, *, active_sessions=None):

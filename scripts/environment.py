@@ -103,7 +103,7 @@ def staging_checks():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run a local BELOCITO environment.")
+    parser = argparse.ArgumentParser(description="Run a local Ana de Belo environment.")
     parser.add_argument("environment", choices=("production", "staging"))
     parser.add_argument("action", choices=("setup", "up", "status", "stop", "link", "account", "test"))
     parser.add_argument("value", nargs="?")

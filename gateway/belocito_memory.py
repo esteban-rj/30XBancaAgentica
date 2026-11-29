@@ -71,7 +71,7 @@ def allowed_memory_writes(text):
     if AMBIGUOUS.search(phrase) or re.search(r"(?:^|\s)'|'(?:$|\s)", phrase):
         return WritePermission()
     phrase = " ".join(phrase.split()).rstrip(". ")
-    phrase = re.sub(r"^(?:belocito[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
+    phrase = re.sub(r"^(?:(?:ana de belo|belocito)[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
     phrase = re.sub(r"[, ]+(?:por favor|please)$", "", phrase)
     normal = re.sub(r"^(?:quiero que |i want you to )", "", phrase)
     for subjunctive, imperative in (("recuerdes ", "recuerda "), ("guardes ", "guarda "), ("anotes ", "anota "),
@@ -186,8 +186,11 @@ MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2]
                 "language": {"enum": ["es", "en"], "description": "Use the person's requested reply language, "
                              "or the language of the current message or voice transcript."}}
 ANALYTICS_CATALOG = (
-    descriptor("monthly_spending", "Read monthly spending from settled transaction history. Compare the current UTC "
-               "month to date with the entire previous calendar month in each original currency, plus spending categories.", MONTH_FIELDS),
+    descriptor("monthly_spending", "Summarize settled monthly expenses or compare with the previous calendar month. "
+               "Supply a spending category when the person requests one. Use subscriptions for subscription charges, "
+               "and specify a currency only when the person names one.",
+               {**MONTH_FIELDS, "category": {"enum": sorted((*analytics.CATEGORY_LABELS, "subscriptions"))},
+                "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}),
     descriptor("spending_anomalies", "Find unusually large expenses this month. Compare transactions with at least "
                "three observations in their own category and currency from the previous three calendar months. "
                "A large expense exceeds the baseline mean plus two population standard deviations.", MONTH_FIELDS),
@@ -337,16 +340,24 @@ class FinancialMemory:
         if name in ("monthly_spending", "spending_anomalies"):
             if "month" in args:
                 analytics.check_month(args["month"])
-            snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+            if args.get("language", "es") not in ("es", "en"):
+                raise ValueError("Invalid report language.")
+            if "currency" in args and (not isinstance(args["currency"], str)
+                                       or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"])):
+                raise ValueError("Invalid report currency.")
+            filters = {"month": args.get("month"), "spending_category": args.get("category")}
+            snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, **filters)
             if not snapshot["as_of"]:
                 try:
                     analytics.sync_history(path, self.profile, self.binding, page_budget=1)
                 except (ValueError, OSError):
                     pass
-                snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+                snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, **filters)
             fields = ("monthly", "categories") if name == "monthly_spending" else ("anomalies",)
             report = {key: snapshot[key] for key in ("as_of", "period", "previous_period", *fields)}
             report["previous_available"] = snapshot["previous_period"] in snapshot["months"]
+            if "category_available" in snapshot:
+                report["category_available"] = snapshot["category_available"]
             return report
         with closing(analytics.open_database(path)) as db, db:
             if name == "list_spending_alerts":

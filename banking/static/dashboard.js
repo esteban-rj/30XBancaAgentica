@@ -426,9 +426,9 @@ function renderMemory() {
   byId("obligation-list").replaceChildren(...account.obligations.map(obligationRow));
   byId("skill-list").replaceChildren(...account.skills.map(skillRow));
   emptyState("obligation-empty", account.obligations.length === 0,
-    account.paired ? translated("Ask BELOCITO in your paired chat to remember an obligation.") : translated("Pair your chat to see your saved obligations."));
+    account.paired ? translated("Ask Ana de Belo in your paired chat to remember an obligation.") : translated("Pair your chat to see your saved obligations."));
   emptyState("skill-empty", account.skills.length === 0,
-    account.paired ? translated("Ask BELOCITO to save a monthly spending alert.") : translated("Pair your chat to see your saved skills."));
+    account.paired ? translated("Ask Ana de Belo to save a monthly spending alert.") : translated("Pair your chat to see your saved skills."));
 }
 
 function renderAnomalies() {
@@ -555,7 +555,7 @@ function showView(focus = false) {
   }
   const title = translated(titles.get(activeView));
   text("view-title", title);
-  document.title = `BELOCITO · ${workspace.hidden ? translated("Sign in") : title}`;
+  document.title = `Ana de Belo · ${workspace.hidden ? translated("Sign in") : title}`;
   const filtersAvailable = Boolean(account) && reportViews.has(activeView);
   if (filtersAvailable) setCurrencyOptions(activeView === "transactions");
   if (account) renderData();

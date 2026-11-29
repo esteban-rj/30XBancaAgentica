@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -13,6 +14,7 @@ from banking.belo_capabilities import descriptor
 from gateway.belocito import AgentUnavailable, BELO_ACCOUNT_READS, BELO_PREVIEWS, PRIOR_CONNECTOR, TurnTools, respond
 from gateway.belocito_memory import WEEKLY_SPENDING
 from gateway.clients import BelocitoClient
+from gateway.conversation import RecentConversation
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
 
@@ -319,6 +321,33 @@ class BelocitoTests(unittest.TestCase):
         self.assertEqual(answer, "Necesito totales comparables para calcular el cambio.")
         self.memory.call.assert_not_called()
 
+    def test_monthly_spending_starts_with_a_summary_and_only_expands_on_request(self):
+        current = datetime.now(timezone.utc)
+        period = current.strftime("%Y-%m")
+        self.memory = tool_owner("monthly_spending", data={
+            "as_of": current.date().isoformat(), "period": period, "previous_period": "2026-10",
+            "previous_available": True, "category_available": True,
+            "monthly": [{"currency": "COP", "current": "130", "previous": "100", "change_percent": "30"}],
+            "categories": [{"category": "Netflix", "currency": "COP", "amount": "130"}],
+        })
+        for voice in (False, True):
+            with self.subTest(voice=voice):
+                self.memory.call.reset_mock()
+                history = RecentConversation()
+                model = Mock(return_value=tool_stream("monthly_spending", {"language": "es"}))
+                args = {"session": "d" * 64, "history": history, "voice": voice, "call": model,
+                        "belo": self.belo, "memory": self.memory, "linked": self.linked}
+                result = respond("¿Cuánto gasté en subscripciones respecto al mes anterior?",
+                                 BINDING, PROFILE, TURN, **args)
+                self.assertEqual(result, "Este mes gastaste un 30 % más en suscripciones que el mes pasado. ¿Quieres el desglose?")
+                self.memory.call.assert_called_once_with("monthly_spending", {"category": "subscriptions", "language": "es"})
+                expanded = respond("Sí, por favor.", BINDING, PROFILE, "e" * 64, **args)
+                self.assertIn("Netflix · 130 COP", expanded)
+                self.assertIn("COP · 130 / 100 (30 %)", expanded)
+                self.assertEqual(model.call_count, 1)
+                self.memory.call.assert_called_with("monthly_spending",
+                                                    {"category": "subscriptions", "language": "es", "month": period})
+
     def test_weekly_spending_tool_uses_only_the_verified_report_to_form_the_spoken_reply(self):
         self.memory.tools.return_value = [WEEKLY_SPENDING]
         report = [{"currency": "USD", "current": "80", "previous": "100"}]
@@ -367,8 +396,13 @@ class BelocitoTests(unittest.TestCase):
             self.assertNotEqual(claim, tools.finish(claim))
 
     def test_identity_and_unverified_balance_after_obligation_read(self):
-        reply = "I’m BELOCITO. What do you need?"
-        self.assertEqual(self.ask("Who are you?", lambda **kwargs: Stream(chunk(reply, "stop"))), reply)
+        reply = "I’m Ana de Belo. What do you need?"
+
+        def model(**request):
+            self.assertIn("introduce yourself as Ana de Belo", request["messages"][0]["content"])
+            return Stream(chunk(reply, "stop"))
+
+        self.assertEqual(self.ask("Who are you?", model), reply)
         self.memory.call.return_value = {"obligations": [{"label": "Rent", "currency": "COP", "amount": "120"}]}
         tools = TurnTools("Review my bills", BINDING, self.belo, self.memory, self.linked)
         tools.run("list_obligations", {})

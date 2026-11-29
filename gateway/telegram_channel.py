@@ -12,8 +12,8 @@ from .telegram_transport import FILE_ID, TelegramError, positive_id
 NUMBER = re.compile(r"[1-9][0-9]{0,15}")
 PAIR = re.compile(r"/(?:start|link)\s+([A-Za-z0-9_-]{32})")
 BOT_COMMAND = re.compile(r"^/(?:start|link)\b|^start\s+[A-Za-z0-9_-]{32}\b", re.I)
-MAC_CONTROLS = "Administra las vinculaciones de BELOCITO desde la Mac."
-PAIRED = "Telegram quedó vinculado a BELOCITO. Puedes escribirme o enviarme una nota de voz."
+MAC_CONTROLS = "Administra las vinculaciones de Ana de Belo desde la Mac."
+PAIRED = "Telegram quedó vinculado a Ana de Belo. Puedes escribirme o enviarme una nota de voz."
 INVALID_CODE = "El código de Telegram es inválido o ya venció. Solicita otro en la Mac."
 AUDIO_UNAVAILABLE = "No pude descargar esa nota de voz. Envía otra nota o escribe tu solicitud."
 INTRO_RECEIPT = "\0telegram.intro"
@@ -153,7 +153,7 @@ class TelegramChannel(Channel):
             self.send_receipt(state, user_id, reply, public_prompt=public_prompt)
 
     def deliver_private(self, event, address, user_id, message_id, number):
-        animation = event["type"] == "text" and (event["text"].get("body") or "") == "/belocito"
+        animation = event["type"] == "text" and event["text"].get("body") in ("/ana", "/belocito")
         reply = None
         with self.ledger.transaction(message_id) as state:
             if state.delivery and (state.delivery["sender"] != address or state.delivery["reply"] is None):
@@ -217,7 +217,7 @@ class TelegramChannel(Channel):
         if CONTROL.search(controls) or BOT_COMMAND.match(content):
             return MAC_CONTROLS
         if self.agent is None:
-            return "BELOCITO no está disponible. Intenta más tarde."
+            return "Ana de Belo no está disponible. Intenta más tarde."
         reply = self.conversation_reply(state, state.binding["sender"], message_id, kind, content,
                                         session=session, retry=retry)
         return reply.text if isinstance(reply, AgentReply) else reply

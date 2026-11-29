@@ -13,7 +13,9 @@ from .intent import CONTROL, SECRET
 
 IDENTIFIER = re.compile(r"[0-9a-f]{64}")
 TOPIC = re.compile(r"(?:balance(?::(?=[A-Z0-9]{2,12}$)(?=[A-Z0-9]*[A-Z])[A-Z0-9]+)?"
-                   r"|obligations|usage|alerts|vault_movement:(?:es|en))")
+                   r"|obligations|usage|alerts|vault_movement:(?:es|en)"
+                   r"|monthly_spending:(?:es|en):(?:current|[0-9]{4}-[0-9]{2}):[a-z_]+:"
+                   r"(?:all|[A-Z][A-Z0-9]{1,11}):(?:compare|total))")
 TEXT_LIMIT = 4096
 
 

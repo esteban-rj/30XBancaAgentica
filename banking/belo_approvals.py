@@ -117,7 +117,7 @@ class BeloApprovals:
         try:
             result = self.request(binding.binding, {"op": "quote", "id": quote_id})
             if result.get("quote") is None:
-                raise RequestError(404, "Quote unavailable. Ask BELOCITO for a new quote.")
+                raise RequestError(404, "Quote unavailable. Ask Ana de Belo for a new quote.")
             return quote_details(result["quote"], quote_id, self.operations)
         except (OSError, ValueError, AttributeError, KeyError) as error:
             raise RequestError(503, "The linked quote is unavailable.") from error

@@ -1,14 +1,16 @@
-<img src="banking/static/belocito-3d.webp" alt="BELOCITO, a 3D violet robot with a mint smile" width="120" height="120">
+<img src="banking/static/belocito-3d.webp" alt="Ana de Belo, a 3D violet robot with a mint smile" width="120" height="120">
 
-# BELOCITO
+<a name="belocito"></a>
+
+# Ana de Belo
 
 **Your money, in your own words.** Send a message or a voice note. Ask what you have, remember what you owe, or choose how much of your next deposit to save. Enable spoken replies to hear a short answer in a Colombian voice.
 
-![BELOCITO's account overview with fictional transactions and spending insights](docs/media/account-overview.webp)
+![Ana de Belo's account overview with fictional transactions and spending insights](docs/media/account-overview.webp)
 
 ## Know what you can spend
 
-Ask for a spending report in Spanish or English, by text or voice. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
+Ask about your spending in Spanish or English, by text or voice. Ana de Belo gives a short answer and offers to break it down. The report names each category in the language you use. In the dashboard, choose **Español** or **English** to browse transactions, review obligations or see which purchases stand out. [Preview the dashboard on mobile](docs/media/account-overview-mobile.webp)
 
 ## See how your currencies moved
 
@@ -16,21 +18,21 @@ From **Overview**, select **Check currencies**. See which currencies in your bel
 
 ## Find room to save
 
-Say **“Necesito ahorrar”** to compare similar subscriptions you have saved. If you use both services equally, Belocito can tell you which one would save more to drop. Turn on deposit notices to set a share aside for a goal, and choose a savings vault if several match.
+Say **“Necesito ahorrar”** to compare similar subscriptions you have saved. If you use both services equally, Ana de Belo can tell you which one would save more to drop. Turn on deposit notices to set a share aside for a goal, and choose a savings vault if several match.
 
 ## Make your own money rules
 
-Tell BELOCITO “Let me know when I spend 15% more than last month.” Review your personal alerts and decide which ones to keep. When money arrives, ask how much you could convert. You review the amount and destination before approving a movement.
+Tell Ana de Belo “Let me know when I spend 15% more than last month.” Review your personal alerts and decide which ones to keep. When money arrives, ask how much you could convert. You review the amount and destination before approving a movement.
 
-![A tour of the BELOCITO dashboard using fictional accounts](docs/media/account-dashboard.gif)
+![A tour of the Ana de Belo dashboard using fictional accounts](docs/media/account-dashboard.gif)
 
 ## Try it with fictional money
 
-BelocitoSTG gives you two fictional accounts in a separate Telegram bot. Move money between them, create a travel vault, receive an income alert and practice exchanging part of a deposit. In the real account, the operations available to you depend on what belo grants. Currency research and chart links are available in both environments.
+The staging version of Ana de Belo gives you two fictional accounts in a separate Telegram bot. Move money between them, create a travel vault, receive an income alert and practice exchanging part of a deposit. In the real account, the operations available to you depend on what belo grants. Currency research and chart links are available in both environments.
 
-Open **Obligations** to see streaming, delivery, phone and household bills for the fictional account. Find their named charges in **Transactions** for the twelve previous months and the current month. Use the fictional household's full year to see how Belocito estimates the next charge. Send **`/belocito`** in your paired Telegram chat to meet the 3D mascot.
+Open **Obligations** to see streaming, delivery, phone and household bills for the fictional account. Find their named charges in **Transactions** for the twelve previous months and the current month. Use the fictional household's full year to see how Ana de Belo estimates the next charge. Send **`/ana`** in your paired Telegram chat to meet the 3D mascot.
 
-![Belocito's animated purple robot face](gateway/belocito.gif)
+![Ana de Belo's animated purple robot face](gateway/belocito.gif)
 
 ## Launch
 
@@ -43,6 +45,6 @@ python3 scripts/environment.py staging setup
 
 1. Set `HERMES_OPENAI_API_KEY` in the private `.env`. Add `OPENAI_TRANSCRIPTION_API_KEY` for voice. Both environments use these settings. On this project's Colima installation, select Docker with `export DOCKER_CONTEXT=colima-banca`.
 2. Set `STAGING_TELEGRAM_BOT_TOKEN` in `.env.staging` to the dedicated bot's token. The default username is `BelocitoSTGBot`. For another staging bot, set `STAGING_TELEGRAM_USERNAME` there too.
-3. Run `python3 scripts/environment.py staging up`. Open the [staging dashboard on your Mac](http://127.0.0.1:18080) and enter `STAGING_OWNER_SECRET` from `.env.staging` in **Owner access key**. To use Telegram, send `/start` to [BelocitoSTG](https://t.me/BelocitoSTGBot), run `python3 scripts/environment.py staging link YOUR_TELEGRAM_ID` using the ID it returns, and send the invitation in that private chat.
+3. Run `python3 scripts/environment.py staging up`. Open the [staging dashboard on your Mac](http://127.0.0.1:18080) and enter `STAGING_OWNER_SECRET` from `.env.staging` in **Owner access key**. To use Telegram, send `/start` to [Ana de Belo on Telegram](https://t.me/BelocitoSTGBot), run `python3 scripts/environment.py staging link YOUR_TELEGRAM_ID` using the ID it returns, and send the invitation in that private chat.
 4. To hear short audio replies, follow the [voice setup](docs/whatsapp.md#enable-spoken-replies). Explore a year of sample charges with `python3 -m scripts.recurring_demo history`.
 5. For your real account, configure the production channel credentials in `.env`, run `python3 scripts/environment.py production up` and authorize the Mac connector. [Production setup](docs/whatsapp.md) · [Telegram pairing](docs/telegram.md) · [Authorize belo](docs/belo-local.md) · [Owner dashboard](http://127.0.0.1:8080) · [Architecture and staging scenarios](docs/ARCHITECTURE.md)

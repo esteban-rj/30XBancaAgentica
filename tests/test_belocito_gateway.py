@@ -24,6 +24,14 @@ class BelocitoGatewayTests(unittest.TestCase):
     def send(self, text, mid="turn", sender=None):
         self.channel.handle({"type": "text", "text": {"body": text}, "id": mid, "from": sender or self.sender})
 
+    def test_channel_uses_the_display_name_for_link_fallback_and_disconnect(self):
+        self.assertIn("vinculado a Ana de Belo", self.wa.send.call_args.args[1])
+        self.agent.respond.return_value = None
+        self.send("Hola", "unavailable")
+        self.assertIn("Ana de Belo no pudo responder", self.wa.send.call_args.args[1])
+        self.send("desvincula", "disconnect")
+        self.assertIn("desvinculado de Ana de Belo", self.wa.send.call_args.args[1])
+
     def test_private_agent_reply_redelivers_only_for_matching_request(self):
         secret = "private synthetic financial reply"
         self.agent.respond.return_value = secret
@@ -49,7 +57,7 @@ class BelocitoGatewayTests(unittest.TestCase):
         self.assertEqual(self.agent.respond.call_count, 2)
 
     def test_session_rotates_with_binding_generation_and_profile_survives_connector_renewal(self):
-        self.agent.respond.return_value = "BELOCITO"
+        self.agent.respond.return_value = "Ana de Belo"
         self.send("Hola", "one")
         profile = self.agent.respond.call_args.args[2]
         sessions = [self.agent.respond.call_args.kwargs["session"]]

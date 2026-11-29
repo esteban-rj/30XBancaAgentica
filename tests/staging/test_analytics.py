@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import Mock, patch
@@ -90,6 +90,55 @@ class AnalyticsTests(unittest.TestCase):
         notice = analytics.spending_notice(self.path, PROFILE, binding, SESSION, "9" * 64, today=NOW.date())
         self.assertIn("15%", notice)
         self.assertIn("USDT", notice)
+
+    def test_monthly_subscription_comparison_uses_posted_merchants_from_both_periods(self):
+        from banking.staging_ledger import StagingLedger, binding_for
+        from banking.staging_provider import StagingProvider
+
+        binding = binding_for("luna")
+        provider = StagingProvider(StagingLedger(self.root / "wallet.sqlite3", lambda: NOW.timestamp()), "luna")
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, binding, now=NOW, page_budget=12,
+                                               fetch=lambda _, request: provider.agent(request)))
+        june = analytics.dashboard_snapshot(self.path, PROFILE, binding, NOW.date(), month="2026-06",
+                                            spending_category="subscriptions")
+        self.assertTrue(june["category_available"])
+        self.assertEqual((june["period"], june["previous_period"]), ("2026-06", "2026-05"))
+        self.assertEqual(june["monthly"], [{"currency": "COP", "current": "107500", "previous": "104500",
+                                           "change_percent": "2.87"}])
+        expected = {"Disney+": "24900", "Netflix": "30900", "Rappi Pro": "19900", "Spotify": "16900",
+                    "Uber One": "14900"}
+        self.assertEqual({row["category"]: row["amount"] for row in june["categories"]}, expected)
+        self.assertEqual({row["merchant"] for row in june["transactions"]}, set(expected))
+        partial = analytics.dashboard_snapshot(self.path, PROFILE, binding, date(2026, 11, 8),
+                                               spending_category="subscriptions")
+        self.assertEqual(partial["monthly"][0]["current"], "50800")
+        self.assertEqual(partial["monthly"][0]["previous"], "107500")
+        self.assertEqual({row["category"] for row in partial["categories"]}, {"Netflix", "Rappi Pro"})
+
+    def test_exact_category_excludes_income_and_subscriptions_require_scoped_classification(self):
+        rows = [*self.rows, record("2026-11-04", "999", category="food", direction="income"),
+                record("2026-11-05", "987", category="leisure")]
+        self.sync(rows)
+        view = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), spending_category="food")
+        self.assertTrue(view["category_available"])
+        self.assertEqual({row["category"] for row in view["transactions"]}, {"food"})
+        self.assertEqual({row["direction"] for row in view["transactions"]}, {"expense"})
+        self.assertEqual({row["currency"]: row["current"] for row in view["monthly"]}, {"USD": "35", "COP": "9"})
+        self.assertNotIn("category_available", self.snapshot())
+        with self.assertRaises(ValueError):
+            analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), spending_category="bogus")
+        foreign = {**record("2026-11-04", "30", category="leisure"), "merchant": "Netflix"}
+        analytics.sync_history(self.path, SESSION, BINDING, now=NOW,
+                               fetch=lambda *_: {"transactions": [foreign], "next": None})
+        for source in ("staging", "production"):
+            with patch.dict(os.environ, {"BANK_ENVIRONMENT": source}):
+                path = self.path if source == "staging" else self.root / "production.sqlite3"
+                if source == "production":
+                    analytics.sync_history(path, PROFILE, BINDING, now=NOW,
+                                           fetch=lambda *_: {"transactions": rows, "next": None})
+                view = analytics.dashboard_snapshot(path, PROFILE, BINDING, NOW.date(), spending_category="subscriptions")
+                self.assertFalse(view["category_available"])
+                self.assertEqual((view["transactions"], view["monthly"], view["categories"]), ([], [], []))
 
     def test_movement_projection_uses_authorized_read_and_minimizes_history(self):
         payload = {"data": [], "pagination": {"currentPage": 1, "nextPage": None}}

@@ -126,7 +126,7 @@ class TelegramAPITests(unittest.TestCase):
         method, path, payload, headers = self.connection.request.call_args.args
         self.assertEqual((method, path), ("POST", f"/bot{TOKEN}/sendAnimation"))
         self.assertTrue(headers["Content-Type"].startswith("multipart/form-data; boundary="))
-        self.assertIn(b'name="animation"; filename="belocito.gif"', payload)
+        self.assertIn(b'name="animation"; filename="ana-de-belo.gif"', payload)
         self.assertIn(b'name="protect_content"\r\n\r\ntrue', payload)
         self.assertIn(gif, payload)
 

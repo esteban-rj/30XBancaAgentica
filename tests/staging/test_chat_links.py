@@ -97,9 +97,9 @@ class StagingChatLinksTests(unittest.TestCase):
             return written
 
         for language, monthly, unusual, categories, shopping in (
-            ("es", "Muéstrame mis gastos del mes pasado", "¿Qué gastos inusuales tuve este mes?",
+            ("es", "Muéstrame mis gastos del mes pasado. Dame el desglose por categoría.", "¿Qué gastos inusuales tuve este mes?",
              ("Alimentación", "Vivienda", "Ocio", "Compras", "Transporte", "Servicios públicos"), "Compras"),
-            ("en", "Show my spending last month", "Which expenses were unusual this month?",
+            ("en", "Show my spending last month. Give me the breakdown by category.", "Which expenses were unusual this month?",
              ("Food & groceries", "Housing", "Leisure", "Shopping", "Transport", "Utilities"), "Shopping"),
         ):
             with self.subTest(language=language):
@@ -149,7 +149,7 @@ class StagingChatLinksTests(unittest.TestCase):
         self.use_tool = ("belo_create_collection_link", {"amount": "19", "currency": "USDT"})
         created = self.send("Crea un cobro de 19 USDT")
         expected = self.luna.call("belo_list_collection_links", {})["data"][0]["uri"]
-        self.assertIn("Enlace para cobrar a la otra cuenta de BELOCITO", created)
+        self.assertIn("Enlace para cobrar a la otra cuenta de Ana de Belo", created)
         self.assertTrue(created.endswith(expected))
         self.assertNotIn(expected, json.dumps(self.model_turns))
         second = self.luna.call("belo_create_collection_link", {"amount": "5", "currency": "USDT"}, "e" * 64)["uri"]
