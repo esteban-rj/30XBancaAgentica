@@ -24,9 +24,9 @@ class SemanticChannelTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "gateway"
         self.ledger = Ledger(self.path)
-        self.wa, self.speech, self.speaker, self.relay, self.model = (Mock() for i in range(5))
+        self.wa, self.speech, self.relay, self.model = (Mock() for i in range(4))
         self.channel = Channel(self.ledger, self.wa, transcriber=self.speech,
-                               speaker=self.speaker, connector=self.relay, interpreter=self.model)
+                               connector=self.relay, interpreter=self.model)
         self.digest = pairing_digest(OWNER, secrets.token_urlsafe(32))
         self.relay.read.return_value = ROWS
         self.text("vincula " + self.ledger.invite(OWNER), "pair")
@@ -75,7 +75,7 @@ class SemanticChannelTests(unittest.TestCase):
                 deliver(phrase, str(i))
         self.assertEqual(self.relay.read.call_count, 4)
         self.assertEqual(self.model.interpret.call_count, 4)
-        self.speaker.synthesize.assert_not_called()
+        self.wa.send_voice.assert_not_called()
         self.model.interpret.return_value = intent("list_balances")
         self.assertIn("USDC 12.31", self.text("saldo", "all"))
         self.model.interpret.assert_called_with("saldo")

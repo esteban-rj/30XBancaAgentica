@@ -14,6 +14,8 @@ from pathlib import Path
 from banking.balance_data import SYMBOL
 from . import analytics
 from .intent import SECRET
+from .spending_forecast import next_month_forecast
+from .spending_usd import usd_spending
 
 
 IDENTITY = re.compile(r"[a-f0-9]{64}")
@@ -71,7 +73,7 @@ def allowed_memory_writes(text):
     if AMBIGUOUS.search(phrase) or re.search(r"(?:^|\s)'|'(?:$|\s)", phrase):
         return WritePermission()
     phrase = " ".join(phrase.split()).rstrip(". ")
-    phrase = re.sub(r"^(?:belocito[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
+    phrase = re.sub(r"^(?:(?:beli|ana de belo|belocito)[, ]+)?(?:(?:por favor|please)[, ]+)?", "", phrase)
     phrase = re.sub(r"[, ]+(?:por favor|please)$", "", phrase)
     normal = re.sub(r"^(?:quiero que |i want you to )", "", phrase)
     for subjunctive, imperative in (("recuerdes ", "recuerda "), ("guardes ", "guarda "), ("anotes ", "anota "),
@@ -186,8 +188,16 @@ MONTH_FIELDS = {"month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2]
                 "language": {"enum": ["es", "en"], "description": "Use the person's requested reply language, "
                              "or the language of the current message or voice transcript."}}
 ANALYTICS_CATALOG = (
-    descriptor("monthly_spending", "Read monthly spending from settled transaction history. Compare the current UTC "
-               "month to date with the entire previous calendar month in each original currency, plus spending categories.", MONTH_FIELDS),
+    descriptor("next_month_forecast", "Estimate spending for next calendar month using damped Holt and three to six "
+               "complete months of settled expenses. Include a currency only if the person requests that original currency. "
+               "Omit currency to aggregate all expenses in USD.",
+               {"language": MONTH_FIELDS["language"],
+                "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}, ("language",)),
+    descriptor("monthly_spending", "Summarize settled monthly expenses or compare with the previous calendar month. "
+               "Supply a spending category when the person requests one. Use subscriptions for subscription charges, "
+               "and specify a currency only when the person names one. Omit currency for an aggregate in USD.",
+               {**MONTH_FIELDS, "category": {"enum": sorted((*analytics.CATEGORY_LABELS, "subscriptions"))},
+                "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}),
     descriptor("spending_anomalies", "Find unusually large expenses this month. Compare transactions with at least "
                "three observations in their own category and currency from the previous three calendar months. "
                "A large expense exceeds the baseline mean plus two population standard deviations.", MONTH_FIELDS),
@@ -205,8 +215,14 @@ ANALYTICS_CATALOG = (
                {"id": {"type": "string", "pattern": "^[0-9a-f]{8}$"}, "language": {"enum": ["es", "en"]}},
                ("id", "language")),
 )
+WEEKLY_SPENDING = descriptor(
+    "weekly_spending", "Compare settled expenses in the current Bogotá week with the same elapsed part of the preceding week. "
+    "Provide a currency only if the user specifies one. Omitting it gives an aggregate in USD. "
+    "Set details only if the user asks for totals, details, or all currencies.",
+    {"language": MONTH_FIELDS["language"], "currency": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"},
+     "details": {"type": "boolean"}}, ("language",))
 ANALYTICS_NAMES = frozenset(tool["name"] for tool in ANALYTICS_CATALOG)
-SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in (*CATALOG, *ANALYTICS_CATALOG)}
+SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in (*CATALOG, *ANALYTICS_CATALOG, WEEKLY_SPENDING)}
 OBLIGATION_DRAFT = descriptor(
     "prepare_obligation", "Show a draft for confirmation when the user explicitly asks to save one obligation. "
     "Use the label, exact amount, currency, and due date or recurrence the user supplied. "
@@ -277,6 +293,8 @@ class FinancialMemory:
 
     def tools(self):
         catalog = (*CATALOG, *ANALYTICS_CATALOG) if self.binding else CATALOG
+        if self.binding and analytics.environment() == "staging":
+            catalog = (*catalog, WEEKLY_SPENDING)
         return [deepcopy(tool) for tool in catalog if tool["name"] not in MUTATIONS or tool["name"] in self.writes]
 
     def token(self, purpose):
@@ -299,6 +317,17 @@ class FinancialMemory:
             raise ValueError("Invalid memory tool arguments.")
         if name in MUTATIONS and name not in self.writes:
             raise ValueError("This message does not authorize that memory change.")
+        if name == WEEKLY_SPENDING["name"]:
+            if (not self.binding or analytics.environment() != "staging" or args["language"] not in ("es", "en")
+                    or type(args.get("details", False)) is not bool or "currency" in args and (
+                        not isinstance(args["currency"], str) or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"]))):
+                raise ValueError("Invalid weekly spending request.")
+            convert = "currency" not in args
+            report = analytics.weekly_spending_snapshot(analytics.database_path(self.path), self.profile, self.binding,
+                                                        include_expenses=convert)
+            if convert and report["as_of"]:
+                report["usd"] = usd_spending(report.pop("current_expenses"), report.pop("previous_expenses"))
+            return report
         if name in ANALYTICS_NAMES:
             return self.analytics_call(name, args)
         with closing(self.connect()) as db, db:
@@ -321,19 +350,35 @@ class FinancialMemory:
     def analytics_call(self, name, args):
         scope = analytics.account_scope(self.profile, self.binding)
         path = analytics.database_path(self.path)
+        if name == "next_month_forecast":
+            if args["language"] not in ("es", "en") or "currency" in args and (
+                    not isinstance(args["currency"], str) or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"])):
+                raise ValueError("Invalid spending forecast request.")
+            return next_month_forecast(path, self.profile, self.binding, in_usd="currency" not in args)
         if name in ("monthly_spending", "spending_anomalies"):
             if "month" in args:
                 analytics.check_month(args["month"])
-            snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+            if args.get("language", "es") not in ("es", "en"):
+                raise ValueError("Invalid report language.")
+            if "currency" in args and (not isinstance(args["currency"], str)
+                                       or not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", args["currency"])):
+                raise ValueError("Invalid report currency.")
+            convert = name == "monthly_spending" and "currency" not in args
+            filters = {"month": args.get("month"), "spending_category": args.get("category"), "include_expenses": convert}
+            snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, **filters)
             if not snapshot["as_of"]:
                 try:
                     analytics.sync_history(path, self.profile, self.binding, page_budget=1)
                 except (ValueError, OSError):
                     pass
-                snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, month=args.get("month"))
+                snapshot = analytics.dashboard_snapshot(path, self.profile, self.binding, **filters)
             fields = ("monthly", "categories") if name == "monthly_spending" else ("anomalies",)
             report = {key: snapshot[key] for key in ("as_of", "period", "previous_period", *fields)}
             report["previous_available"] = snapshot["previous_period"] in snapshot["months"]
+            if "category_available" in snapshot:
+                report["category_available"] = snapshot["category_available"]
+            if convert and snapshot["as_of"] and snapshot.get("category_available") is not False:
+                report["usd"] = usd_spending(snapshot["current_expenses"], snapshot["previous_expenses"])
             return report
         with closing(analytics.open_database(path)) as db, db:
             if name == "list_spending_alerts":
@@ -451,7 +496,7 @@ def obligation(args):
     label, amount, currency = (args[field] for field in ("label", "amount", "currency"))
     if not isinstance(label, str) or label != " ".join(label.split()) or not 1 <= len(label) <= 64 or len(label.split()) > 8:
         raise ValueError("Use a short obligation label.")
-    if (not any(c.isalpha() for c in label) or any(not (c.isalnum() or c in " .,'’()&/-") for c in label)
+    if (not any(c.isalpha() for c in label) or any(not (c.isalnum() or c in " .,'’()&/+-") for c in label)
             or SENSITIVE_LABEL.search(label) or PRIVATE_CONTENT.search(fold(label)) or SECRET.search(label)):
         raise ValueError("Use a short label without sensitive identifiers.")
     if not isinstance(amount, str) or not AMOUNT.fullmatch(amount) or not re.search("[1-9]", amount):

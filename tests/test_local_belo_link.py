@@ -20,7 +20,7 @@ OLD_GRANT = "a" * 64
 NEW_GRANT = "b" * 64
 AUTHORIZATION = make_authorization("synthetic", CALLBACK, "a" * 43, "b" * 64).encode()
 EXPANDED_AUTHORIZATION = make_authorization("synthetic", CALLBACK, "a" * 43, "b" * 64, scopes=EXPANDED_SCOPES).encode()
-REPORT = b"Granted permissions: account:read, transfers:read\nExposed 2 read and proposal tools to BELOCITO.\n"
+REPORT = b"Granted permissions: account:read, transfers:read\nExposed 2 read and proposal tools to Beli.\n"
 
 
 class LocalBeloLinkTests(unittest.TestCase):
@@ -110,6 +110,9 @@ class LocalBeloLinkTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             stream = io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + REPORT + receipt)
             self.assertEqual(verified_grant(stream, browser, expanded=True), (NEW_GRANT, ("account:read", "transfers:read"), 2))
+            for legacy_name in (b"Ana de Belo", b"BELOCITO"):
+                legacy = io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + REPORT.replace(b"Beli", legacy_name) + receipt)
+                self.assertEqual(verified_grant(legacy, browser, expanded=True), (NEW_GRANT, ("account:read", "transfers:read"), 2))
             full_report = REPORT.replace(b"account:read, transfers:read", ", ".join(EXPANDED_SCOPES).encode())
             full = io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + full_report + receipt)
             self.assertEqual(verified_grant(full, browser, expanded=True), (NEW_GRANT, EXPANDED_SCOPES, 2))

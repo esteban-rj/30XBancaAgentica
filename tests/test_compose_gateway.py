@@ -9,13 +9,16 @@ from contextlib import ExitStack, redirect_stdout
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from gateway.__main__ import configure_webhook
 from gateway.clients import WhatsApp
 from gateway.openai_speech import OpenAIDirectTranscriber
+from gateway.sol import SolSpeaker
 from gateway.store import Ledger
+from gateway.telegram import run as run_telegram, setup_channel
 
 
 META = {"WHATSAPP_CLOUD_PHONE_NUMBER_ID": "12345", "WHATSAPP_CLOUD_VERIFY_TOKEN": "private-verify",
@@ -137,3 +140,29 @@ class ComposeGatewayTests(unittest.TestCase):
         self.assertIsNone(adapter.transcribe(audio))
         adapter.decode.assert_not_called()
         self.assertIsNone(adapter.transcribe(b"invalid"))
+
+    def test_both_channel_entry_points_enable_the_same_configured_sol_voice(self):
+        settings = {**LOCAL, **META, "OPENAI_TRANSCRIPTION_API_KEY": "synthetic-transcription", "GATEWAY_TTS_PROVIDER": "sol",
+                    "SOL_VOICE_ID": "synthetic-preset", "HERMES_AGENT_URL": "http://hermes:8090"}
+        with patch.dict(os.environ, settings, clear=True):
+            with patch("gateway.__main__.configure_sol") as whatsapp_sol, patch("gateway.telegram.configure_sol") as telegram_sol:
+                whatsapp = configure_webhook(self.ledger, self.resources).channel
+                telegram = setup_channel(self.ledger, Mock(), 42, self.resources)
+                for channel, configured in ((whatsapp, whatsapp_sol), (telegram, telegram_sol)):
+                    self.assertIsInstance(channel.transcriber, OpenAIDirectTranscriber)
+                    self.assertIsInstance(channel.speaker, SolSpeaker)
+                    self.assertIs(channel.speaker.client, configured.return_value)
+                    self.assertEqual(channel.speaker.voice_id, "synthetic-preset")
+            with self.assertRaisesRegex(ValueError, "SOL_API_KEY"):
+                configure_webhook(self.ledger, self.resources)
+            with self.assertRaisesRegex(ValueError, "SOL_API_KEY"):
+                setup_channel(self.ledger, Mock(), 42, self.resources)
+
+    def test_staging_telegram_checks_bot_username_before_configuring_speech(self):
+        settings = {"TELEGRAM_EXPECTED_USERNAME": "BELOCITOSTGBOT", "GATEWAY_TTS_PROVIDER": "sol"}
+        with patch.dict(os.environ, settings, clear=True):
+            with patch("gateway.telegram.TelegramAPI") as api, patch("gateway.telegram.setup_channel") as setup:
+                api.return_value.identify.return_value = {"id": 42, "username": "different_bot"}
+                with self.assertRaisesRegex(ValueError, "configured environment"):
+                    run_telegram(self.ledger, SimpleNamespace(action="serve"), self.resources)
+                setup.assert_not_called()

@@ -4,10 +4,11 @@ import re
 from decimal import Decimal, localcontext
 
 from . import belo
-from .belo_capabilities import arguments_for, currency, instant, positive, reference, sequence
+from .belo_capabilities import arguments_for, currency, instant, object_value, positive, reference, sequence, text_value, vault_id
 
 
 HISTORY = "belo_list_transactions"
+VAULTS = "belo_list_vaults"
 PAGE_SIZE = 50
 
 
@@ -95,3 +96,22 @@ def analytics_page(token, message):
                              "currency": currency(row["currency"]), "direction": direction,
                              "category": kind if kind in (*directions, "transfer") else "other"})
     return {"transactions": transactions, "next": next_page}
+
+
+def matching_vaults(token, unit):
+    payload = belo.call_advertised(token, VAULTS, {"currencyCode": unit}, mode="read")
+    return projected_vaults(payload, unit)
+
+
+def projected_vaults(payload, unit):
+    vaults = {}
+    for item in sequence(object_value(payload).get("data")):
+        row = object_value(item)
+        if currency(row.get("currencyCode")).casefold() != unit.casefold():
+            continue
+        identifier = vault_id(row.get("id"))
+        name = text_value(object_value(row.get("details")).get("name"))
+        if identifier in vaults:
+            raise ValueError("Duplicate vault reference.")
+        vaults[identifier] = name
+    return [{"id": key, "name": vaults[key]} for key in sorted(vaults, key=int)]

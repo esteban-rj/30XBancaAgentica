@@ -2,6 +2,8 @@ import json
 import tempfile
 import threading
 import unittest
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -94,6 +96,39 @@ class TelegramAPITests(unittest.TestCase):
         with self.assertRaises(TelegramError) as wrong_chat:
             self.api.send(USER, "Hola")
         self.assertFalse(wrong_chat.exception.permanent)
+
+    def test_send_voice_posts_protected_ogg_as_multipart_to_the_paired_destination(self):
+        audio = b"OggS synthetic"
+        for destination, data in (("@public", audio), (USER, b"invalid"), (-USER, audio)):
+            with self.subTest(destination=destination), self.assertRaises(TelegramError):
+                self.api.send_voice(destination, data)
+        self.connection.request.assert_not_called()
+        self.connection.getresponse.return_value = ok({"message_id": 3, "chat": {"id": USER, "type": "private"}})
+        self.assertTrue(self.api.send_voice(str(USER), audio))
+        method, path, body, headers = self.connection.request.call_args.args
+        self.assertEqual((method, path), ("POST", f"/bot{TOKEN}/sendVoice"))
+        header = ("Content-Type: " + headers["Content-Type"] + "\r\n\r\n").encode()
+        envelope = BytesParser(policy=policy.default).parsebytes(header + body)
+        fields = {part.get_param("name", header="Content-Disposition"): part for part in envelope.iter_parts()}
+        self.assertEqual(fields["chat_id"].get_payload(decode=True), str(USER).encode())
+        self.assertEqual(fields["protect_content"].get_payload(decode=True), b"true")
+        self.assertEqual(fields["voice"].get_filename(), "reply.ogg")
+        self.assertEqual(fields["voice"].get_content_type(), "audio/ogg")
+        self.assertEqual(fields["voice"].get_payload(decode=True), audio)
+        self.connection.getresponse.return_value = ok({"message_id": 4, "chat": {"id": USER + 1, "type": "private"}})
+        with self.assertRaises(TelegramError):
+            self.api.send_voice(USER, audio)
+
+    def test_animation_upload_is_protected_and_confirms_the_private_chat(self):
+        self.connection.getresponse.return_value = ok({"message_id": 9, "chat": {"id": USER, "type": "private"}})
+        gif = b"GIF89a synthetic animation"
+        self.assertTrue(self.api.send_animation(USER, gif))
+        method, path, payload, headers = self.connection.request.call_args.args
+        self.assertEqual((method, path), ("POST", f"/bot{TOKEN}/sendAnimation"))
+        self.assertTrue(headers["Content-Type"].startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="animation"; filename="beli.gif"', payload)
+        self.assertIn(b'name="protect_content"\r\n\r\ntrue', payload)
+        self.assertIn(gif, payload)
 
     def test_voice_download_uses_fixed_origin_and_a_bounded_ogg_read(self):
         audio = b"OggS synthetic"

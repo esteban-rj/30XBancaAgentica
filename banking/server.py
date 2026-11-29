@@ -10,12 +10,14 @@ from urllib.parse import parse_qs, urlsplit
 from .belo_approvals import QUOTE_ID, BeloApprovals
 from .dashboard import DEFAULT_ANALYTICS, DEFAULT_MEMORY, OwnerDashboard
 from .owner import ComposeAccess, RequestError, equal_token
+from .portfolio_market import PortfolioMarket
 
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/belocito-logo.png": ("belocito-logo.png", "image/png"),
+    "/belocito-3d.webp": ("belocito-3d.webp", "image/webp"),
     "/belocito-icon.png": ("belocito-icon.png", "image/png"),
     "/language.js": ("language.js", "text/javascript; charset=utf-8"),
     "/dashboard-i18n.js": ("dashboard-i18n.js", "text/javascript; charset=utf-8"),
@@ -97,6 +99,9 @@ class BankingHandler(BaseHTTPRequestHandler):
                 if len(months) != 1:
                     raise RequestError(400, "Choose one reporting month.")
                 return self.reply(200, self.server.dashboard.get(months[0]))
+            if path == "/api/belo/market-performance":
+                self.authorize()
+                return self.reply(200, self.server.portfolio_market.get())
             asset = ASSETS.get(path)
             if re.fullmatch(r"/belo/approve/" + QUOTE_ID, path):
                 asset = ("belo-approval.html", "text/html; charset=utf-8")
@@ -134,7 +139,7 @@ class BankingHandler(BaseHTTPRequestHandler):
     do_POST = handle_request
 
 
-def create_server(port, *, owner_secret, belo_approvals, dashboard=None, host="127.0.0.1"):
+def create_server(port, *, owner_secret, belo_approvals, dashboard=None, portfolio_market=None, host="127.0.0.1"):
     if dashboard is None:
         dashboard = OwnerDashboard(belo_approvals.binding_path)
     staging = dashboard.environment == "staging"
@@ -143,6 +148,7 @@ def create_server(port, *, owner_secret, belo_approvals, dashboard=None, host="1
     server.access = access
     server.belo_approvals = belo_approvals
     server.dashboard = dashboard
+    server.portfolio_market = portfolio_market if portfolio_market is not None else PortfolioMarket(dashboard.bindings)
     ports = {server.server_port}
     if staging:
         ports.add(18080)

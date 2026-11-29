@@ -11,10 +11,12 @@ from decimal import Decimal, localcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .balance_data import positive_balance_symbols
 from .belo import VERSIONS
 from .belo_capabilities import CAPABILITIES, bounded_summary, instant, render_read
 from .hermes_mcp import APPROVAL_DIRECTORY, GRANT_DIRECTORY, serve_rpc
-from .income import PAGE_SIZE
+from .income import PAGE_SIZE, VAULTS, projected_vaults
+from .recurring_fixture import RECURRING_MERCHANTS, STATEMENT
 from .staging_catalog import SCOPES, STAGING_PREVIEWS, catalog, checked_arguments
 from .staging_ledger import ACCOUNTS, FIXTURE_CARD, NETWORKS, TURN, StagingLedger, amount, asset, binding_for, iso, peer
 
@@ -161,10 +163,12 @@ def analytics_row(row):
     direction = {"debit": "expense", "credit": "income"}.get(row["direction"], "other")
     if row["type"] == "swap":
         direction = "exchange"
-    return {"id": hashlib.sha256(row["id"].encode()).hexdigest(), "date": row["createdAt"][:10],
-            "occurred_at": row["createdAt"],
-            "currency": row["currency"], "amount": row["amount"], "direction": direction,
-            "category": row["category"] if row["category"] in ANALYTIC_CATEGORIES else "other"}
+    result = {"id": hashlib.sha256(row["id"].encode()).hexdigest(), "date": row["createdAt"][:10],
+              "occurred_at": row["createdAt"], "currency": row["currency"], "amount": row["amount"],
+              "direction": direction, "category": row["category"] if row["category"] in ANALYTIC_CATEGORIES else "other"}
+    if row.get("fundingSource") == STATEMENT and row.get("description") in RECURRING_MERCHANTS:
+        result["merchant"] = row["description"]
+    return result
 
 
 class StagingProvider:
@@ -183,7 +187,7 @@ class StagingProvider:
                 if name == "belo_create_collection_link":
                     link = db.execute("SELECT * FROM collection_links WHERE merchant=? AND id=?", (self.account, row["id"])).fetchone()
                     item = collection_data(link, self.ledger.clock())
-                    return {"display": "Enlace para cobrar a la otra cuenta de BELOCITO\n" + collection_line(item)} if chat else item
+                    return {"display": "Enlace para cobrar a la otra cuenta de Beli\n" + collection_line(item)} if chat else item
                 if name == "belo_simulate_deposit":
                     msg = f"Depósito recibido · {args['amount']} {asset(args['currency'])}\nReferencia {row['id']}"
                     return {"display": msg} if chat else transaction(db, self.account, row["id"])
@@ -232,11 +236,16 @@ class StagingProvider:
                     with localcontext() as precision:
                         precision.prec = 90
                         share = format(Decimal(row["amount"]) * message["share"] / 100, "f")
+                    unit = row["currency"]
+                    vaults = read_tool(self.ledger, db, self.account, VAULTS, {"currencyCode": unit})
                     return {"amount": share.rstrip("0").rstrip(".") if "." in share else share,
-                            "currency": row["currency"]}
+                            "currency": unit, "vaults": projected_vaults(vaults, unit)}
             return {}
 
     def owner(self, message):
+        if message == {"op": "market_assets"}:
+            with self.ledger.transaction() as db:
+                return {"assets": positive_balance_symbols(self.ledger.balances(db, self.account)["balances"])}
         return self.ledger.owner(self.account, message)
 
 

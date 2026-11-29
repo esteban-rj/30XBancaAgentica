@@ -44,6 +44,9 @@ services:
       WHATSAPP_GRAPH_VERSION: ${WHATSAPP_GRAPH_VERSION:-}
       GATEWAY_STT_PROVIDER: ${GATEWAY_STT_PROVIDER:-auto}
       OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      GATEWAY_TTS_PROVIDER: ${GATEWAY_TTS_PROVIDER:-off}
+      SOL_API_KEY: ${SOL_API_KEY:-}
+      SOL_VOICE_ID: ${SOL_VOICE_ID:-}
       HERMES_AGENT_URL: http://hermes:8090
     ports: ["127.0.0.1:8081:8081"]
     volumes: [gateway:/data]
@@ -69,6 +72,9 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       GATEWAY_DB: /data/gateway.sqlite3
       OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      GATEWAY_TTS_PROVIDER: ${GATEWAY_TTS_PROVIDER:-off}
+      SOL_API_KEY: ${SOL_API_KEY:-}
+      SOL_VOICE_ID: ${SOL_VOICE_ID:-}
       HERMES_AGENT_URL: http://hermes:8090
     volumes: [gateway:/data]
     networks: [intent, telegram_egress]

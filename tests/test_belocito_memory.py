@@ -73,7 +73,10 @@ class FinancialMemoryTests(unittest.TestCase):
                 self.assertFalse(allowed_memory_writes(text))
         expected = {"Please erase my financial memory": "forget_memory", "Olvida todas mis obligaciones": "delete_all_obligations",
                     "Quiero que guardes la factura de agua": "save_obligation", "Aprende de mis consultas": "enable_usage_learning",
-                    "Desactiva el aprendizaje de mi uso": "disable_usage_learning", "Elimina Internet": "delete_obligation"}
+                    "Desactiva el aprendizaje de mi uso": "disable_usage_learning", "Elimina Internet": "delete_obligation",
+                    "Beli, guarda la factura de agua": "save_obligation",
+                    "Ana de Belo, guarda la factura de agua": "save_obligation",
+                    "Belocito, guarda la factura de agua": "save_obligation"}
         for text, name in expected.items():
             self.assertEqual(allowed_memory_writes(text), {name})
         for name, args in (("enable_usage_learning", {}), ("save_obligation", self.bill), ("pay", {}), ("record_usage", {})):

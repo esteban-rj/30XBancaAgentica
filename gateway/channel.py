@@ -5,6 +5,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from http.client import HTTPException
 from threading import Lock
 from urllib.parse import parse_qs
 
@@ -12,7 +13,8 @@ from banking.balance_data import SYMBOL
 from .connector import BalanceConnector
 from .linked_balances import LinkedBalanceWindow
 from .market import CHART_LINK
-from .intent import STAGING_COLLECTION_URI, STAGING_OPERATION_ID, prepare_message, validate_intent
+from .intent import OPAQUE, REFERENCE_ALIAS, SECRET, STAGING_COLLECTION_URI, STAGING_OPERATION_ID, prepare_message, validate_intent
+from .reply_format import reply_format
 from .store import SENDER
 
 HELP_ES = "¿Qué necesitas?"
@@ -40,6 +42,8 @@ ASSET_REQUEST = re.compile(r"\x00belo\.asset\.(es|en)\.([A-Z0-9]+)")
 ASK_ES = "¿Quieres consultar todos tus saldos de belo o el de una moneda en particular?"
 ASK_EN = "Would you like your belo balances or the balance of a specific asset?"
 PROTECTED = "Guarda tus claves y códigos en privado. / Keep your keys and codes private."
+VOICE_TOPIC_ES = "¿Qué quieres que te responda en una nota de voz? Envíame tu pregunta."
+VOICE_TOPIC_EN = "What would you like me to answer in a voice note? Send me your question."
 OWNER_DECISION = re.compile(r"\b(?:confirmar|confirmo|aprobar|apruebo|aprueba|rechazar|rechazo|rechaza|approve|reject|confirm)\b", re.I)
 BTC_NAME = re.compile(r"\b(?:btc|b[. ]+t[. ]+c|be te ce|bitcoins?|bitcoines)\b")
 BTC_QUERY_ES = re.compile(
@@ -84,9 +88,11 @@ def live_request_for(marker):
     return None
 
 
-@dataclass
-class AgentReply:
+@dataclass(frozen=True)
+class ConversationReply:
     text: str
+    voice: bool = False
+    private: bool = False
 
 
 def agent_delivery_marker(profile, event):
@@ -134,15 +140,15 @@ class Channel:
             self.deliver(sender, message_id, event, signed_timestamp)
 
     def deliver(self, sender, message_id, event, signed_timestamp):
-        agent_reply = None
+        conversation = None
         with self.ledger.transaction(message_id) as state:
             if state.delivery is None:
                 reply = self.reply(state, sender, message_id, event)
                 if state.binding.get("sender") == sender:
                     state.record_activity(signed_timestamp, self.ledger.clock())
-                if isinstance(reply, AgentReply):
-                    agent_reply = reply
-                    reply = agent_delivery_marker(state.binding["agent_profile"], event)
+                if isinstance(reply, ConversationReply):
+                    conversation = reply
+                    reply = agent_delivery_marker(state.binding["agent_profile"], event) if reply.private else reply.text
                 state.delivery = {"sender": sender, "reply": reply, "generation": state.binding.get("generation", 0)}
             elif state.delivery["sender"] != sender:
                 return
@@ -161,12 +167,12 @@ class Channel:
                 if (not self.agent or not profile or state.binding.get("sender") != sender or
                         not hmac.compare_digest(reply, agent_delivery_marker(profile, event))):
                     return
-                if agent_reply is None:
-                    agent_reply = self.reply(state, sender, message_id, event, retry=True)
-                if not isinstance(agent_reply, AgentReply):
+                if conversation is None:
+                    conversation = self.reply(state, sender, message_id, event, retry=True)
+                if not isinstance(conversation, ConversationReply) or not conversation.private:
                     return
                 state.check()
-                reply = agent_reply.text
+                reply = conversation.text
             elif reply.startswith("\0") and not live_request:
                 delivery["reply"] = None
                 return
@@ -178,23 +184,21 @@ class Channel:
                 balances = self.connector.read(sender, digest)
                 reply = live_balance_reply(balances, *live_request)
                 state.check()
-            self.whatsapp.send(sender, reply)
+            self.send_reply(sender, reply, state.check, voice=conversation is not None and conversation.voice)
             delivery["reply"] = None
-            generation = delivery["generation"]
-        if not agent_reply and not live_request and self.speaker and event.get("type") == "audio":
-            with self.ledger.transaction() as state:
-                if state.binding.get("sender") == sender and state.binding.get("generation", 0) == generation:
-                    self.voice_reply(sender, reply, state.check)
 
-    def voice_reply(self, sender, text, check):
-        if text not in (HELP_ES, CONNECT_ES, ASK_ES):
-            return
-        try:
-            audio = self.speaker.synthesize(text)
-            check()
-            self.whatsapp.send_voice(sender, audio)
-        except (OSError, ValueError, TimeoutError):
-            return
+    def send_reply(self, sender, text, check, *, voice):
+        speech = spoken_text(text) if voice and self.speaker else None
+        if speech:
+            try:
+                audio = self.speaker.synthesize(speech)
+                check()
+                self.whatsapp.send_voice(sender, audio)
+                return
+            except (OSError, ValueError, HTTPException):
+                pass
+        check()
+        self.whatsapp.send(sender, text)
 
     def reply(self, state, sender, message_id, event, *, retry=False):
         kind = event.get("type")
@@ -207,16 +211,16 @@ class Channel:
         if pair:
             spanish = pair[1].casefold() == "vincula"
             if state.redeem(sender, pair[2], self.ledger.clock()):
-                return ("Tu número quedó vinculado a BELOCITO. Puedes escribirme o enviarme una nota de voz."
-                        if spanish else "Your number is linked to BELOCITO. Send me a message or a voice note.")
+                return ("Tu número quedó vinculado a Beli. Puedes escribirme o enviarme una nota de voz."
+                        if spanish else "Your number is linked to Beli. Send me a message or a voice note.")
             return "El código es inválido o ya venció." if spanish else "That pairing code is invalid or has expired."
         if state.binding.get("sender") != sender:
             return PAIRING_PROMPT
         if command in ("disconnect", "desvincula"):
             state.revoke()
             if command == "desvincula":
-                return "Este número quedó desvinculado de BELOCITO."
-            return "This number has been disconnected from BELOCITO."
+                return "Este número quedó desvinculado de Beli."
+            return "This number has been disconnected from Beli."
         state.check()
         if kind == "audio":
             content, error = self.transcribe(data, r"[0-9]{1,40}")
@@ -236,7 +240,7 @@ class Channel:
                 state.bind_connector(connect[1])
                 return "Conector de belo vinculado. Mantén el conector abierto en tu Mac y envía «saldo»."
             return "Copia y envía como texto el comando «conecta belo» completo que aparece en tu Mac."
-        return self.conversation_reply(state, sender, message_id, kind, content, retry=retry)
+        return self.conversation_reply(state, sender, message_id, content, retry=retry)
 
     def transcribe(self, data, media_pattern):
         if not self.transcriber or not str(data.get("mime_type", "")).lower().startswith("audio/ogg"):
@@ -251,14 +255,25 @@ class Channel:
             return None, NO_SPEECH
         return content, None
 
-    def conversation_reply(self, state, sender, message_id, kind, content, *, retry=False, session=None):
-        command = content.casefold()
+    def conversation_reply(self, state, sender, message_id, content, *, retry=False, session=None):
         owns_belo = self.agent is not None and bool(state.binding.get("belo_connector"))
         staging = os.getenv("BANK_ENVIRONMENT") == "staging"
         safe_text, private_reference = prepare_message(content, allow_belo_reference=owns_belo,
                                                        allow_staging_collection=staging)
         if safe_text is None:
             return PROTECTED
+        request, wants_voice, language = reply_format(content)
+        can_speak = wants_voice and self.speaker is not None
+        voice = can_speak and not retry
+        if not request:
+            if not can_speak:
+                return HELP_ES if language == "es" else HELP
+            return ConversationReply(VOICE_TOPIC_ES if language == "es" else VOICE_TOPIC_EN, voice)
+        if request != content:
+            safe_text, private_reference = prepare_message(request, allow_belo_reference=owns_belo,
+                                                           allow_staging_collection=staging)
+            if safe_text is None:
+                return PROTECTED
         if self.agent is not None:
             profile = state.binding["agent_profile"]
             profile_key = bytes.fromhex(profile)
@@ -269,6 +284,8 @@ class Channel:
             previous = (sender, binding) if binding and state.binding.get("legacy_connector") == binding else None
             with self.linked_balances.open(turn, previous):
                 context = {"session": session}
+                if voice:
+                    context["voice"] = True
                 if retry:
                     context["retry"] = True
                 if private_reference:
@@ -276,14 +293,20 @@ class Channel:
                 answer = self.agent.respond(safe_text, binding, profile, turn, **context)
             if answer and contains_unregistered_links(answer, staging):
                 answer = "Abre la página del titular en la Mac para revisar tus operaciones. / Open the owner page on your Mac to review operations."
-            return AgentReply(answer or ("BELOCITO no pudo responder en este momento. Intenta de nuevo. "
-                                         "/ BELOCITO is unavailable. Please try again."))
-        spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
+                voice = False
+            return ConversationReply(answer or ("Beli no pudo responder en este momento. Intenta de nuevo. "
+                                               "/ Beli is unavailable. Please try again."), voice, private=True)
+        command = request.casefold()
         confirmation = command.strip(QUERY_PUNCTUATION)
         if confirmation in ("sí", "si", "no", "yes") or OWNER_DECISION.search(command):
             english = confirmation == "yes" or re.search(r"\b(?:approve|reject|confirm)\b", command)
             return ("Review the payment and confirm your decision on the authenticated approval page." if english else
                     "Revisa la operación en la página de aprobación e inicia sesión para aprobarla o rechazarla.")
+        reply = self.local_conversation_reply(state, command, safe_text, private_reference)
+        return ConversationReply(reply, voice)
+
+    def local_conversation_reply(self, state, command, safe_text, private_reference):
+        spanish = "¿" in command or bool(re.search(r"\b(paga|pagar|saldo|estado|presupuesto|puedo|cuánto|factura|quiero|tengo|mis)\b", command))
         if self.interpreter is not None:
             return self.semantic_reply(state, safe_text, private_reference, spanish)
         bitcoin = bitcoin_query(command)
@@ -293,9 +316,7 @@ class Channel:
             return ("Para consultar tu saldo de BTC, vincula tu cuenta de belo con el comando «conecta belo» de tu Mac."
                     if bitcoin == LIVE_BTC_ES else
                     "To check your BTC balance, link your belo account using the “conecta belo” command from your Mac.")
-        balance_query = command
-        if kind == "audio":
-            balance_query = command.strip(QUERY_PUNCTUATION)
+        balance_query = command.strip(QUERY_PUNCTUATION)
         if balance_query in ("balance", "saldo", "mi saldo", "cuál es mi saldo", "my balance", "what is my balance"):
             if state.binding.get("belo_connector"):
                 return LIVE_BALANCE_ES if spanish else LIVE_BALANCE_EN
@@ -332,6 +353,15 @@ class Channel:
             return (f"Para consultar tu saldo de {currency}, vincula tu cuenta de belo con el comando «conecta belo» de tu Mac."
                     if spanish else f"To check your {currency} balance, link your belo account using the “conecta belo” command from your Mac.")
         return HELP_ES if spanish else HELP
+
+
+def spoken_text(text):
+    if MODEL_LINK.search(text) or SECRET.search(text) or OPAQUE.search(text) or REFERENCE_ALIAS in text:
+        return None
+    printable = "".join(char for char in text
+                        if char not in "*_`[]\ufe0f" and unicodedata.category(char) not in ("So", "Cf"))
+    speech = " ".join(printable.split())
+    return speech if 0 < len(speech) <= 3000 else None
 
 
 def live_balance_reply(balances, spanish, currency=None):

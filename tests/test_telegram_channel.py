@@ -4,7 +4,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from gateway.channel import Channel, PROTECTED
 from gateway.store import Ledger
@@ -154,6 +154,24 @@ class TelegramChannelTests(unittest.TestCase):
         self.api.send.assert_called_once()
         self.agent.respond.assert_called_once()
 
+    def test_mascot_animation_delivers_once_and_only_to_paired_private_chat(self):
+        self.text("/beli", 2)
+        self.api.send_animation.assert_not_called()
+        self.pair()
+        self.text("/beli", 11, user=self.owner)
+        self.api.send_animation.assert_not_called()
+        self.text("/beli", 11)
+        self.text("/beli", 11)
+        self.api.send_animation.assert_called_once()
+        user, gif = self.api.send_animation.call_args.args
+        self.assertEqual(user, self.user)
+        self.assertTrue(gif.startswith(b"GIF89a"))
+        self.text("/ana", 12)
+        self.text("/belocito", 13)
+        self.assertEqual(self.api.send_animation.call_count, 3)
+        self.api.send_animation.assert_called_with(self.user, gif)
+        self.agent.respond.assert_not_called()
+
     def test_public_rate_limits_advance_while_owner_pairing_and_replies_retry(self):
         limit = TelegramError("sendMessage", status=429, retry_after=30)
         self.api.send.side_effect = limit
@@ -295,6 +313,54 @@ class TelegramChannelTests(unittest.TestCase):
         self.api.send.assert_called_with(self.user, AUDIO_UNAVAILABLE)
         self.stt.transcribe.assert_not_called()
         self.agent.respond.assert_not_called()
+
+    def test_paired_voice_defaults_to_text_and_explicit_requests_fall_back_to_text(self):
+        self.telegram.speaker = speaker = Mock()
+        speaker.synthesize.return_value = b"OggS demo"
+        self.stt.transcribe.return_value = "¿Qué necesito pagar?"
+        self.telegram.handle(self.event(9, voice="unpaired"))
+        self.api.audio.assert_not_called()
+        speaker.synthesize.assert_not_called()
+        self.pair()
+        self.api.send.reset_mock()
+        message = self.event(11, voice="synthetic-note")
+        self.telegram.handle(message)
+        self.api.send.assert_called_once_with(self.user, self.agent.respond.return_value)
+        self.assertNotIn("voice", self.agent.respond.call_args.kwargs)
+        speaker.synthesize.assert_not_called()
+        self.api.send.reset_mock()
+        self.stt.transcribe.return_value = "¿Qué necesito pagar? Respóndeme con un audio."
+        message = self.event(12, voice="synthetic-note")
+        self.telegram.handle(message)
+        self.telegram.handle(message)
+        self.api.send_voice.assert_called_once_with(self.user, b"OggS demo")
+        self.api.send.assert_not_called()
+        speaker.synthesize.assert_called_once_with(self.agent.respond.return_value)
+        self.assertTrue(self.agent.respond.call_args.kwargs["voice"])
+        self.api.send_voice.side_effect = TelegramError("sendVoice", status=403, permanent=True)
+        self.text("¿Qué necesito pagar? ¿Puedes responder en una nota de voz?", 13)
+        self.api.send.assert_called_once_with(self.user, self.agent.respond.return_value)
+        self.assertTrue(self.agent.respond.call_args.kwargs["voice"])
+        self.assertEqual(self.api.send_voice.call_count, 2)
+        self.telegram.unlink()
+        self.telegram.handle(self.event(14, voice="unlinked"))
+        self.assertEqual(self.stt.transcribe.call_count, 2)
+        self.assertEqual(speaker.synthesize.call_count, 2)
+
+    def test_staging_approval_and_collection_links_remain_text_for_voice_requests(self):
+        self.pair()
+        self.api.send.reset_mock()
+        self.telegram.speaker = speaker = Mock()
+        self.stt.transcribe.return_value = "Revisa la operación de prueba. Respóndeme por audio."
+        operation = "12345678-1234-4234-8234-123456789abc"
+        links = ("http://127.0.0.1:18080/belo/approve/" + operation, "belo-staging://collect/" + operation)
+        with patch.dict("os.environ", {"BANK_ENVIRONMENT": "staging"}):
+            for number, link in enumerate(links, 11):
+                self.agent.respond.return_value = f"Aquí está el enlace de prueba.\n{link}"
+                self.telegram.handle(self.event(number, voice="synthetic-note"))
+                self.api.send.assert_called_with(self.user, self.agent.respond.return_value)
+        speaker.synthesize.assert_not_called()
+        self.api.send_voice.assert_not_called()
 
     def test_delivery_holds_binding_lock_until_send_and_duplicate_is_consumed_once(self):
         self.pair()

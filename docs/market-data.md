@@ -1,6 +1,6 @@
 # Market reference rates
 
-Ask BELOCITO **“¿Cómo cambió el dólar frente al peso colombiano en el último mes?”**. An explicit request for a rate or a historical comparison returns the reference in the same reply. When BELOCITO suggests a lookup, it names the pair, source and period and waits for consent. A daily rate shows the amount of the quote currency per unit of the base currency, together with its observation date. A comparison shows both dated rates and the percentage change in that direction.
+Ask Beli **“¿Cómo cambió el dólar frente al peso colombiano en el último mes?”**. An explicit request for a rate or a historical comparison returns the reference in the same reply. When Beli suggests a lookup, it names the pair, source and period and waits for consent. A daily rate shows the amount of the quote currency per unit of the base currency, together with its observation date. A written comparison shows both dated rates and the percentage change in that direction. With **“Respóndeme en voz”**, Beli summarizes the direction and change in plain language, and offers the breakdown. A small nonzero change is described as less than one percent.
 
 | Pair | Source available in chat |
 | --- | --- |
@@ -14,3 +14,9 @@ The numeric lookup sends only the pair and target observation date to the fixed 
 To use TradingView for a fiat pair, ask explicitly, for example **“Muéstrame USD/COP en TradingView”**. For chart requests, open the link to see the latest available price, timestamp and venue. Choose the requested date range on TradingView to compare its endpoints. TradingView's official MCP uses personal OAuth and restricts connections to clients for the account holder's own use. Its standard terms exclude applications other people can instruct and redistribution of MCP results. The WhatsApp gateway therefore offers ordinary chart links. It obtains executable quotes separately from the connected belo account when the owner requests a preview. [TradingView MCP terms](https://www.tradingview.com/mcp/docs) · [TradingView terms, section 27](https://www.tradingview.com/policies/) · [Chart date ranges](https://www.tradingview.com/support/solutions/43000482911-how-to-go-to-the-specific-date-on-the-chart/) · [belo quotes and approvals](belo-local.md#expanded-belo-permissions)
 
 Run the market checks locally with `python3 -m unittest discover -s tests -p 'test_market*.py'`.
+
+## Your currencies against USD
+
+On the Mac, sign in to the [staging dashboard](http://127.0.0.1:18080), open **Overview** and select **Check currencies**. The same section is available to a linked owner in production. Each currency with an available positive balance has a card. When enough reference data exists, the card shows the change in USD per unit over the trailing calendar month, the actual dates of both readings and a chart of the dated observations. On days without a new quote, the dashboard uses a recent published observation. It shows unavailable when an endpoint lacks a reading within seven days. USD stays at one dollar per unit.
+
+Frankfurter supplies the daily rates, including prices where covered for crypto and stablecoins. The request contains the date range and USD as the reference, and the dashboard selects the currencies locally. [Frankfurter API](https://frankfurter.dev/) · [Frankfurter data terms](https://frankfurter.dev/license/)

@@ -69,6 +69,7 @@ class MCP:
 class Owner:
     def __init__(self):
         request("payments", "/api/dashboard", expected=401)
+        request("payments", "/api/belo/market-performance", expected=401)
         response, cookie = request("payments", "/api/login", {"key": os.environ["STAGING_OWNER_SECRET"]})
         require(cookie.startswith("bank_local_owner_staging="), "Expected a staging owner session.")
         self.headers = {"Cookie": cookie.split(";", 1)[0], "X-CSRF-Token": response["csrf"]}
@@ -182,8 +183,15 @@ def check_dashboard(owner, quantity):
                     "Dashboard is missing the imported history and spending breakdowns.")
             require(any(entry["category"] == "shopping" for entry in view["anomalies"]),
                     "Dashboard did not flag the seeded spending anomaly against the historical baseline.")
-            require(isinstance(view["obligations"], list) and isinstance(view["skills"], list),
-                    "Dashboard did not include obligations and active skills.")
+            labels = {row["label"] for row in view["obligations"]}
+            require({"Netflix", "Disney+", "Rappi Pro", "Uber One", "Claro"} <= labels
+                    and isinstance(view["skills"], list),
+                    "Dashboard did not include the staging obligations and active skills.")
+            require(len(view["report_months"]) == 13, "Expected the current month and twelve complete months.")
+            history, _ = request("payments", "/api/dashboard?month=" + view["report_months"][-1],
+                                 headers=owner.headers)
+            require({"Netflix", "Rappi Pro", "Claro"} <= {row.get("merchant") for row in history["transactions"]},
+                    "The oldest synthetic month is missing its named recurring payments.")
             return
         time.sleep(1)
     raise RuntimeError("The staging analytics worker did not import the settled deposit into the dashboard within 90 seconds.")
@@ -206,6 +214,10 @@ def main():
     income_deposit(luna, identity, key, quantity)
     movements(luna, sol, owner, key)
     check_dashboard(owner, quantity)
+    market, _ = request("payments", "/api/belo/market-performance", headers=owner.headers)
+    assets = {row["currency"] for row in luna.call("belo_get_balances", {})["balances"] if Decimal(row["amount"]) > 0}
+    require(assets and {row["currency"] for row in market["assets"]} == assets,
+            "The owner market view did not use the currently linked synthetic wallet.")
     print("Passed staging MCP, owner decisions, transfers, vaults, swap, Hermes deposit notifications and dashboard history.")
 
 

@@ -56,7 +56,7 @@ def main():
         assert "XAF 0" in balance, balance
         proposal = ask("Aparta 1 USDT para mi viaje", "belo_preview_fund_vault", {"vaultId": "1", "amount": "1"})
         assert "http://127.0.0.1:18080/belo/approve/" in proposal, proposal
-        request = "Belocito quiero que desde ahora me avises si estoy usando 15% más dinero en comparación al mes anterior"
+        request = "Beli quiero que desde ahora me avises si estoy usando 15% más dinero en comparación al mes anterior"
         memory = FinancialMemory(profile, secrets.token_hex(32))
         memory.bind_analytics(binding, session)
         review = ask(request, "prepare_personal_alert", {"kind": "monthly_spending_increase", "percent": 15, "language": "es"})
@@ -65,8 +65,8 @@ def main():
         skills = memory.call("list_spending_alerts", {})
         assert "15" in json.dumps(skills), skills
         assert analytics.sync_history(analytics.database_path(), profile, binding, page_budget=40)
-        report = ask("¿Cuánto gasté este mes?", "monthly_spending", {"language": "es"})
-        assert "USDT" in report and "Gastos" in report
+        report = ask("¿Cuánto gasté en USDT este mes?", "monthly_spending", {"language": "es", "currency": "USDT"})
+        assert "USDT" in report and "¿Quieres el desglose?" in report
         anomalies = ask("Anything unusual this month?", "spending_anomalies", {"language": "en"})
         assert " · Shopping · " in anomalies and "Unusual spending" in anomalies
         draft = ask("Guarda mi factura mensual de energía por 70 COP", "prepare_obligation",

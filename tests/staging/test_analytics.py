@@ -3,7 +3,9 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import Mock, patch
@@ -77,12 +79,67 @@ class AnalyticsTests(unittest.TestCase):
         self.assertGreater(len(pages), 1)
         view = self.snapshot(binding=binding)
         self.assertTrue(any(row["category"] == "shopping" for row in view["anomalies"]))
-        self.assertEqual(len(view["transactions"]), 50)
+        self.assertTrue(any(row.get("merchant") == "Netflix" and row["currency"] == "COP"
+                            for row in view["transactions"]))
+        self.assertEqual(len(view["months"]), 13)
+        weekly = analytics.weekly_spending_snapshot(self.path, PROFILE, binding, now=NOW)
+        self.assertEqual(weekly["as_of"], "2026-11-29T07:00:00-05:00")
+        self.assertTrue(any(row["currency"] == "USDT" and row["current"] != "0" and row["previous"] != "0"
+                            for row in weekly["weekly"]))
         self.add_monthly_rule(binding=binding)
         self.assertEqual(self.memory(binding=binding).call("list_spending_alerts", {})["skills"][0]["percent"], 15)
         notice = analytics.spending_notice(self.path, PROFILE, binding, SESSION, "9" * 64, today=NOW.date())
         self.assertIn("15%", notice)
         self.assertIn("USDT", notice)
+
+    def test_monthly_subscription_comparison_uses_posted_merchants_from_both_periods(self):
+        from banking.staging_ledger import StagingLedger, binding_for
+        from banking.staging_provider import StagingProvider
+
+        binding = binding_for("luna")
+        provider = StagingProvider(StagingLedger(self.root / "wallet.sqlite3", lambda: NOW.timestamp()), "luna")
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, binding, now=NOW, page_budget=12,
+                                               fetch=lambda _, request: provider.agent(request)))
+        june = analytics.dashboard_snapshot(self.path, PROFILE, binding, NOW.date(), month="2026-06",
+                                            spending_category="subscriptions")
+        self.assertTrue(june["category_available"])
+        self.assertEqual((june["period"], june["previous_period"]), ("2026-06", "2026-05"))
+        self.assertEqual(june["monthly"], [{"currency": "COP", "current": "107500", "previous": "104500",
+                                           "change_percent": "2.87"}])
+        expected = {"Disney+": "24900", "Netflix": "30900", "Rappi Pro": "19900", "Spotify": "16900",
+                    "Uber One": "14900"}
+        self.assertEqual({row["category"]: row["amount"] for row in june["categories"]}, expected)
+        self.assertEqual({row["merchant"] for row in june["transactions"]}, set(expected))
+        partial = analytics.dashboard_snapshot(self.path, PROFILE, binding, date(2026, 11, 8),
+                                               spending_category="subscriptions")
+        self.assertEqual(partial["monthly"][0]["current"], "50800")
+        self.assertEqual(partial["monthly"][0]["previous"], "107500")
+        self.assertEqual({row["category"] for row in partial["categories"]}, {"Netflix", "Rappi Pro"})
+
+    def test_exact_category_excludes_income_and_subscriptions_require_scoped_classification(self):
+        rows = [*self.rows, record("2026-11-04", "999", category="food", direction="income"),
+                record("2026-11-05", "987", category="leisure")]
+        self.sync(rows)
+        view = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), spending_category="food")
+        self.assertTrue(view["category_available"])
+        self.assertEqual({row["category"] for row in view["transactions"]}, {"food"})
+        self.assertEqual({row["direction"] for row in view["transactions"]}, {"expense"})
+        self.assertEqual({row["currency"]: row["current"] for row in view["monthly"]}, {"USD": "35", "COP": "9"})
+        self.assertNotIn("category_available", self.snapshot())
+        with self.assertRaises(ValueError):
+            analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), spending_category="bogus")
+        foreign = {**record("2026-11-04", "30", category="leisure"), "merchant": "Netflix"}
+        analytics.sync_history(self.path, SESSION, BINDING, now=NOW,
+                               fetch=lambda *_: {"transactions": [foreign], "next": None})
+        for source in ("staging", "production"):
+            with patch.dict(os.environ, {"BANK_ENVIRONMENT": source}):
+                path = self.path if source == "staging" else self.root / "production.sqlite3"
+                if source == "production":
+                    analytics.sync_history(path, PROFILE, BINDING, now=NOW,
+                                           fetch=lambda *_: {"transactions": rows, "next": None})
+                view = analytics.dashboard_snapshot(path, PROFILE, BINDING, NOW.date(), spending_category="subscriptions")
+                self.assertFalse(view["category_available"])
+                self.assertEqual((view["transactions"], view["monthly"], view["categories"]), ([], [], []))
 
     def test_movement_projection_uses_authorized_read_and_minimizes_history(self):
         payload = {"data": [], "pagination": {"currentPage": 1, "nextPage": None}}
@@ -120,7 +177,7 @@ class AnalyticsTests(unittest.TestCase):
         self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=page))
         self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=page))
         self.assertEqual([req["page"] for req in calls], [1, 2])
-        self.assertEqual(calls[0]["from"], "2026-05-01T00:00:00+00:00")
+        self.assertEqual(calls[0]["from"], "2025-11-01T00:00:00+00:00")
         snapshot = self.snapshot()
         self.assertEqual(snapshot["monthly"], [
             {"currency": "COP", "current": "9", "previous": "10", "change_percent": "-10"},
@@ -136,12 +193,32 @@ class AnalyticsTests(unittest.TestCase):
         with patch.dict(os.environ, {"BANK_ENVIRONMENT": "production"}), self.assertRaises(ValueError):
             self.snapshot()
 
+    def test_existing_stage_snapshot_backfills_a_full_year_once_and_preserves_named_charges(self):
+        self.sync()
+        with closing(analytics.open_database(self.path)) as db, db:
+            db.execute("UPDATE imports SET first_day='2026-05-01'")
+            db.execute("ALTER TABLE imports DROP COLUMN history_version")
+            db.execute("ALTER TABLE movements DROP COLUMN merchant")
+            db.execute("ALTER TABLE incoming DROP COLUMN merchant")
+            db.execute("PRAGMA user_version=1")
+        charge = {**record("2025-11-14", "29900", "COP", "leisure"), "merchant": "Netflix"}
+        fetch = Mock(return_value={"transactions": [charge], "next": None})
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=fetch))
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=NOW, fetch=fetch))
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2025-11-01")
+        report = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, NOW.date(), month="2025-11")
+        self.assertEqual(report["transactions"][0]["merchant"], "Netflix")
+        self.assertEqual(report["transactions"][0]["amount"], "29900")
+        self.assertIn("2026-11", self.snapshot()["months"])
+        self.assertEqual(len(self.snapshot()["transactions"]), len(self.rows) + 1)
+
     def test_daily_overlap_imports_duplicate_rows_once_and_preserves_exact_amounts(self):
         self.sync()
         recent = record("2026-11-30", "0.000000000000000001")
         fetch = Mock(return_value={"transactions": [recent, recent], "next": None})
         analytics.sync_history(self.path, PROFILE, BINDING, now=NOW + timedelta(days=1), fetch=fetch)
-        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2026-05-01")
+        self.assertEqual(fetch.call_args.args[1]["from"][:10], "2025-11-01")
         next_day = analytics.dashboard_snapshot(self.path, PROFILE, BINDING, (NOW + timedelta(days=1)).date())
         self.assertEqual(len(next_day["transactions"]), 8)
         self.assertEqual(next_day["monthly"][1]["current"], "35.000000000000000001")
@@ -164,6 +241,55 @@ class AnalyticsTests(unittest.TestCase):
                 fetch.reset_mock()
                 analytics.sync_history(live_path, PROFILE, BINDING, now=NOW + timedelta(hours=1), fetch=fetch)
                 fetch.assert_not_called()
+
+    def test_weekly_spending_uses_the_same_elapsed_bogota_week_and_only_completed_imports(self):
+        now = datetime(2026, 11, 25, 18, tzinfo=timezone.utc)
+
+        def movement_at(timestamp, amount, currency="USD", direction="expense"):
+            return {**record(timestamp[:10], amount, currency, direction=direction), "occurred_at": timestamp}
+
+        previous = [movement_at("2026-11-16T04:59:59Z", "900"), movement_at("2026-11-16T05:00:00Z", "100"),
+                    movement_at("2026-11-18T18:00:01Z", "800"), movement_at("2026-11-18T17:00:00Z", "1000", direction="income")]
+        current = [movement_at("2026-11-23T04:59:59Z", "700"), movement_at("2026-11-23T05:00:00Z", "80"),
+                   movement_at("2026-11-24T12:00:00Z", "20", "COP")]
+
+        def fetch(_, request):
+            return {"transactions": previous, "next": 2} if request["page"] == 1 else {"transactions": current, "next": None}
+
+        def report(profile=PROFILE, binding=BINDING, at=now):
+            return analytics.weekly_spending_snapshot(self.path, profile, binding, now=at)
+
+        empty = {"as_of": None, "weekly": []}
+        self.assertFalse(analytics.sync_history(self.path, PROFILE, BINDING, now=now, fetch=fetch))
+        self.assertEqual(report(), empty)
+        self.assertTrue(analytics.sync_history(self.path, PROFILE, BINDING, now=now, fetch=fetch))
+        self.assertEqual(report(), {"as_of": "2026-11-25T13:00:00-05:00", "weekly": [
+            {"currency": "COP", "current": "20", "previous": "0"}, {"currency": "USD", "current": "80", "previous": "100"}]})
+        self.assertEqual(report(profile=SESSION), empty)
+        self.assertEqual(report(binding=SESSION), empty)
+        self.assertEqual(report(at=now + timedelta(days=1)), empty)
+        with patch.dict(os.environ, {"BANK_ENVIRONMENT": "production"}):
+            self.assertEqual(report(), empty)
+            self.assertNotIn("weekly_spending", {tool["name"] for tool in self.memory().tools()})
+        expected = report()
+        with patch.object(analytics, "weekly_spending_snapshot", return_value=expected) as snapshot:
+            memory = self.memory()
+            self.assertEqual(memory.call("weekly_spending", {"language": "es", "currency": "USD"}), expected)
+            for invalid in ({"language": "xx"}, {"language": "es", "details": "true"}, {"language": "es", "currency": "usdc"}):
+                with self.assertRaises(ValueError):
+                    memory.call("weekly_spending", invalid)
+            snapshot.assert_called_once_with(self.path, PROFILE, BINDING, include_expenses=False)
+
+        scoped = analytics.weekly_spending_snapshot(self.path, PROFILE, BINDING, now=now, include_expenses=True)
+        with patch.object(analytics, "weekly_spending_snapshot", return_value=scoped) as snapshot, patch(
+            "gateway.spending_usd.historical_rates", return_value={"COP": {"2026-11-24": Decimal("4")}},
+        ):
+            converted = self.memory().call("weekly_spending", {"language": "es"})
+            self.assertEqual(converted["usd"]["monthly"], [
+                {"currency": "USD", "current": "85.00", "previous": "100.00", "change_percent": "-15.00"},
+            ])
+            self.assertNotIn("current_expenses", converted)
+            snapshot.assert_called_once_with(self.path, PROFILE, BINDING, include_expenses=True)
 
     def test_conflicting_provider_id_never_replaces_an_imported_amount(self):
         for day in (1, 2):

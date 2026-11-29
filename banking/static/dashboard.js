@@ -5,6 +5,7 @@ const form = byId("owner-login");
 const refresh = byId("refresh");
 const currency = byId("currency");
 const reportMonth = byId("report-month");
+const marketRefresh = byId("market-refresh");
 const filterButtons = [...document.querySelectorAll("[data-direction]")];
 const navigation = [...document.querySelectorAll(".navigation a")];
 const panels = [...document.querySelectorAll("[data-view]")];
@@ -24,6 +25,10 @@ let account;
 let csrf = "";
 let direction = "all";
 let page = 1;
+let reportCurrency = "";
+let transactionCurrency = "";
+let marketResult;
+let marketRequest;
 
 function renderLanguage() {
   const language = BelocitoLanguage.get();
@@ -38,6 +43,7 @@ function renderLanguage() {
   shortDate = new Intl.DateTimeFormat(locale, {month: "short", day: "numeric", timeZone: "UTC"});
   monthName = new Intl.DateTimeFormat(locale, {month: "long", year: "numeric", timeZone: "UTC"});
   for (const node of document.querySelectorAll("[data-message]")) node.textContent = translated(node.dataset.message);
+  renderMarket();
   if (account) renderAccount(reportMonth.value);
   else showView();
 }
@@ -101,6 +107,7 @@ function historyStatus() {
 
 function clearAccount() {
   account = undefined;
+  clearMarket();
   for (const id of ["daily-bars", "daily-axis", "category-list", "transaction-rows", "obligation-list",
     "anomaly-list", "skill-list", "currency", "monthly-current", "monthly-comparison", "monthly-currency",
     "connection-status", "transaction-count", "transaction-page", "anomaly-preview",
@@ -123,6 +130,8 @@ function showLogin(prompt) {
   byId("month-control").hidden = true;
   direction = "all";
   page = 1;
+  reportCurrency = "";
+  transactionCurrency = "";
   for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.direction === direction));
   message("welcome-message", prompt);
   showView();
@@ -138,17 +147,128 @@ async function request(path, options) {
   return result;
 }
 
-function setCurrencyOptions() {
+
+function marketTrend(history, direction) {
+  const chart = element("canvas", "", "market-trend");
+  chart.width = 360;
+  chart.height = 100;
+  chart.setAttribute("aria-hidden", "true");
+  const graph = chart.getContext("2d");
+  if (!graph) return chart;
+  const values = history.map(([, value]) => value);
+  const dates = history.map(([date]) => Date.parse(date));
+  const low = Math.min(...values);
+  const spread = Math.max(...values) - low;
+  const start = dates[0];
+  const duration = dates.at(-1) - start;
+  graph.strokeStyle = {up: "#087146", down: "#a8374d", flat: "#665b7b"}[direction];
+  graph.lineWidth = 3;
+  graph.lineJoin = "round";
+  graph.beginPath();
+  for (const [index, value] of values.entries()) {
+    const x = 5 + 350 * (dates[index] - start) / duration;
+    const y = spread ? 94 - 88 * (value - low) / spread : 50;
+    if (index === 0) graph.moveTo(x, y);
+    else graph.lineTo(x, y);
+  }
+  graph.stroke();
+  return chart;
+}
+
+function marketCard(asset) {
+  const item = element("li", "", "market-asset");
+  item.append(element("h3", asset.currency));
+  if (asset.status !== "available") {
+    item.append(element("p", translated("Insufficient data for this month."), "subtle"));
+    return item;
+  }
+  const change = Number(asset.change_pct);
+  const direction = change > 0 ? "up" : change < 0 ? "down" : "flat";
+  const locale = document.documentElement.lang === "es" ? "es-CO" : "en-US";
+  const percent = new Intl.NumberFormat(locale, {style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 4});
+  const usd = new Intl.NumberFormat(locale, {maximumSignificantDigits: 8});
+  const trend = {up: "Appreciated", down: "Depreciated", flat: "Unchanged"}[direction];
+  item.append(element("p", percent.format(change / 100), "market-percent " + direction),
+    element("p", translated(trend), "subtle"), marketTrend(asset.history, direction));
+  const details = element("dl", "", "market-values");
+  for (const [date, value] of [[asset.first_date, asset.usd_first], [asset.last_date, asset.usd_last]]) {
+    const row = element("div");
+    row.append(element("dt", dateLabel(date)), element("dd", "USD " + usd.format(Number(value))));
+    details.append(row);
+  }
+  item.append(details);
+  return item;
+}
+
+function marketMessage(status = "") {
+  message("market-message", status);
+  byId("market-message").hidden = !status;
+}
+
+function renderMarket() {
+  const assets = byId("market-assets");
+  if (!marketResult) {
+    byId("market-period").textContent = translated("Market change over the past month.");
+    assets.replaceChildren();
+    assets.hidden = true;
+    byId("market-source").hidden = true;
+    return;
+  }
+  text("market-period", dateLabel(marketResult.start) + " – " + dateLabel(marketResult.end));
+  assets.replaceChildren(...marketResult.assets.map(marketCard));
+  assets.hidden = marketResult.assets.length === 0;
+  byId("market-source").hidden = assets.hidden;
+  marketMessage(assets.hidden ? "Belo reported no currencies with a positive available balance." :
+    marketResult.source_status === "unavailable" ? "Reference rates are temporarily unavailable." : "");
+}
+
+function clearMarket() {
+  marketRequest?.abort();
+  marketRequest = undefined;
+  marketResult = undefined;
+  marketRefresh.disabled = false;
+  marketMessage();
+  renderMarket();
+}
+
+async function loadMarket() {
+  clearMarket();
+  const pending = new AbortController();
+  marketRequest = pending;
+  marketRefresh.disabled = true;
+  marketMessage("Checking your currencies…");
+  try {
+    const result = await request("/api/belo/market-performance", {signal: pending.signal});
+    if (marketRequest === pending) {
+      marketResult = result;
+      renderMarket();
+    }
+  } catch (error) {
+    if (marketRequest === pending) marketMessage(errorMessage(error));
+  } finally {
+    if (marketRequest === pending) {
+      marketRequest = undefined;
+      marketRefresh.disabled = false;
+    }
+  }
+}
+
+function setCurrencyOptions(transactions) {
   const recent = account.transactions.map(row => row.currency);
   const reports = account.monthly.map(row => row.currency);
   const units = [...new Set([...recent, ...reports])];
-  const selected = currency.value;
+  const selected = transactions ? transactionCurrency || (account.environment === "staging" ? "all" : reportCurrency)
+    : reportCurrency;
+  if (transactions && units.length) units.unshift("all");
   currency.replaceChildren(...units.map(unit => {
-    const option = element("option", unit);
+    const option = element("option", unit === "all" ? translated("All currencies") : unit);
     option.value = unit;
     return option;
   }));
   if (units.includes(selected)) currency.value = selected;
+  else if (transactions) currency.value = recent[0] || reports[0] || "";
+  if (transactions) transactionCurrency = currency.value;
+  else reportCurrency = currency.value;
 }
 
 function setMonthOptions(selected) {
@@ -242,7 +362,14 @@ function transactionRow(row) {
   const mark = income ? "↙" : expense ? "↗" : "↔";
   const icon = element("span", mark, income ? "transaction-icon credit" : "transaction-icon");
   icon.setAttribute("aria-hidden", "true");
-  caption.append(icon, category(row.category));
+  const group = category(row.category);
+  if (row.merchant) {
+    const label = element("span", row.merchant, "tx-merchant");
+    label.append(element("small", group));
+    caption.append(icon, label);
+  } else {
+    caption.append(icon, group);
+  }
   label.append(caption);
   const sign = income ? "+" : expense ? "−" : "";
   item.append(label, element("td", dateLabel(row.date)),
@@ -251,7 +378,7 @@ function transactionRow(row) {
 }
 
 function renderTransactions() {
-  const rows = account.transactions.filter(row => row.currency === currency.value
+  const rows = account.transactions.filter(row => (transactionCurrency === "all" || row.currency === transactionCurrency)
     && (direction === "all" || row.direction === direction));
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   page = Math.min(page, pages);
@@ -299,9 +426,9 @@ function renderMemory() {
   byId("obligation-list").replaceChildren(...account.obligations.map(obligationRow));
   byId("skill-list").replaceChildren(...account.skills.map(skillRow));
   emptyState("obligation-empty", account.obligations.length === 0,
-    account.paired ? translated("Ask BELOCITO in your paired chat to remember an obligation.") : translated("Pair your chat to see your saved obligations."));
+    account.paired ? translated("Ask Beli in your paired chat to remember an obligation.") : translated("Pair your chat to see your saved obligations."));
   emptyState("skill-empty", account.skills.length === 0,
-    account.paired ? translated("Ask BELOCITO to save a monthly spending alert.") : translated("Pair your chat to see your saved skills."));
+    account.paired ? translated("Ask Beli to save a monthly spending alert.") : translated("Pair your chat to see your saved skills."));
 }
 
 function renderAnomalies() {
@@ -319,7 +446,7 @@ function renderAnomalies() {
 }
 
 function renderData() {
-  text("overview-transactions", account.transactions.filter(row => row.currency === currency.value).length);
+  text("overview-transactions", account.transactions.filter(row => row.currency === reportCurrency).length);
   text("overview-obligations", account.obligations.length);
   text("overview-skills", account.skills.length);
   renderSpending();
@@ -334,12 +461,11 @@ function renderAccount(selectedMonth) {
     : historyStatus();
   text("connection-status", status);
   setMonthOptions(selectedMonth);
-  setCurrencyOptions();
   showView();
-  renderData();
 }
 
 async function loadAccount() {
+  clearMarket();
   refresh.disabled = true;
   reportMonth.disabled = true;
   byId("notice").hidden = true;
@@ -399,8 +525,14 @@ byId("logout").addEventListener("click", async () => {
 });
 
 refresh.addEventListener("click", loadAccount);
+marketRefresh.addEventListener("click", loadMarket);
 reportMonth.addEventListener("change", () => { page = 1; loadAccount(); });
-currency.addEventListener("change", () => { page = 1; if (account) renderData(); });
+currency.addEventListener("change", () => {
+  page = 1;
+  if (location.hash === "#transactions") transactionCurrency = currency.value;
+  else reportCurrency = currency.value;
+  if (account) renderData();
+});
 byId("transaction-prev").addEventListener("click", () => { page -= 1; if (account) renderTransactions(); });
 byId("transaction-next").addEventListener("click", () => { page += 1; if (account) renderTransactions(); });
 for (const button of filterButtons) {
@@ -423,8 +555,10 @@ function showView(focus = false) {
   }
   const title = translated(titles.get(activeView));
   text("view-title", title);
-  document.title = `BELOCITO · ${workspace.hidden ? translated("Sign in") : title}`;
+  document.title = `Beli · ${workspace.hidden ? translated("Sign in") : title}`;
   const filtersAvailable = Boolean(account) && reportViews.has(activeView);
+  if (filtersAvailable) setCurrencyOptions(activeView === "transactions");
+  if (account) renderData();
   byId("month-control").hidden = !filtersAvailable || !reportMonth.options.length;
   byId("currency-control").hidden = !filtersAvailable || !currency.options.length;
   if (focus && !workspace.hidden) {

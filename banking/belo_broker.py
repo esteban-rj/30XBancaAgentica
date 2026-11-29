@@ -7,9 +7,10 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from . import belo
+from .balance_data import positive_balance_symbols
 from .belo_capabilities import CAPABILITIES, PREVIEWS, arguments_for, descriptor, preview_details, render_read
 from .belo_oauth import EXPANDED_SCOPES, SCOPE
-from .income import HISTORY, analytics_page, income_page, income_share
+from .income import HISTORY, VAULTS, analytics_page, income_page, income_share, matching_vaults
 
 
 CONFIRMS = {
@@ -108,7 +109,15 @@ class ExpandedBelo:
                 raise ValueError("Deposit history unavailable.")
             if message["op"] == "analytics_page":
                 return analytics_page(self.token, message)
-            return income_page(self.token, message) if message["op"] == "income_page" else income_share(self.token, message)
+            if message["op"] == "income_page":
+                return income_page(self.token, message)
+            share = income_share(self.token, message)
+            if share and self.available.get(VAULTS) == "read":
+                try:
+                    share["vaults"] = matching_vaults(self.token, share["currency"])
+                except (belo.DiscoveryError, OSError, ValueError):
+                    pass
+            return share
         if message == {"op": "tools"}:
             return {"tools": [{"name": self.balance, "description": "Read available balances for the linked belo account.",
                                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
@@ -164,6 +173,10 @@ class ExpandedBelo:
 
     def owner_request(self, message):
         self.check_expiry()
+        if message == {"op": "market_assets"}:
+            assets = positive_balance_symbols(belo.read_balances(self.token, expected_tool=self.balance))
+            self.check_expiry()
+            return {"assets": assets}
         if message.keys() != {"op", "id"}:
             raise ValueError("Unsupported owner request.")
         identifier = transaction_id(message["id"])

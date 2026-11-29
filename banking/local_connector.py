@@ -199,12 +199,12 @@ def main(argv=None):
             from .belo_broker import expanded_broker
             session = expanded_broker(pairing, token, scope, expires)
         else:
-            session = grant_broker(pairing, token, scope, expires) if in_container else nullcontext()
+            session = grant_broker(pairing, token, scope, expires, owner_reads=True) if in_container else nullcontext()
         with session as bridge:
             if args.expanded:
                 print("Granted permissions: " + ", ".join(sorted(bridge.scopes)), flush=True)
                 print(missing_permissions_report(bridge.scopes), flush=True)
-                print(f"Exposed {len(bridge.available) + 1} read and proposal tools to BELOCITO.", flush=True)
+                print(f"Exposed {len(bridge.available) + 1} read and proposal tools to Beli.", flush=True)
             print("From your paired WhatsApp number, send this text to the agent:", flush=True)
             print("conecta belo " + pairing, flush=True)
             print("Then send saldo. Keep this Mac awake. Press Ctrl-C to stop.", flush=True)

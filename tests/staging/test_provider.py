@@ -173,7 +173,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(prepare_message("Paga " + link["uri"], allow_belo_reference=True, allow_staging_collection=True),
                          ("Paga " + REFERENCE_ALIAS, link["id"]))
         message = self.sol.call("belo_create_collection_link", args, turn("issue"), chat=True)["display"]
-        self.assertIn("Enlace para cobrar a la otra cuenta de BELOCITO", message)
+        self.assertIn("Enlace para cobrar a la otra cuenta de Beli", message)
         self.assertTrue(message.endswith(link["uri"]))
         self.assertEqual(self.luna.call("belo_list_collection_links", {})["data"], [])
         self.assertEqual(self.sol.call("belo_list_collection_links", {})["data"], [link])
@@ -275,7 +275,7 @@ class ProviderTests(unittest.TestCase):
         scope = turn("scope")
         event = hmac.digest(bytes.fromhex(scope), bytes.fromhex(key), "sha256").hex()
         share = {"op": "income_share", **args, "scope": scope, "event": event, "share": 25}
-        self.assertEqual(self.luna.agent(share), {"amount": "2.05", "currency": "XYZ"})
+        self.assertEqual(self.luna.agent(share), {"amount": "2.05", "currency": "XYZ", "vaults": []})
         self.assertEqual(self.sol.agent(share), {})
         analytics = {"op": "analytics_page", **args, "from": iso(self.now-240*86400)}
         first = self.luna.agent(analytics)

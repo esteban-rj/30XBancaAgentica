@@ -16,7 +16,7 @@ from .connector import POLL, RESULT, connector_bearer
 from .linked_balances import LINKED_BALANCES_PATH
 from .notifications import income_worker
 from .openai_speech import OpenAIDirectTranscriber
-from .sol import SolSpeaker, SolTranscriber
+from .sol import SolSpeaker, SolTranscriber, configure_sol, configured_tts_provider
 
 
 MAX_BODY = 1024 * 1024
@@ -121,8 +121,8 @@ def configure_webhook(ledger, stack):
     if setup and provider in ("", "auto"):
         provider = "openai-direct" if os.getenv("OPENAI_TRANSCRIPTION_API_KEY", "").strip() else "off"
     provider = provider or "hermes"
-    tts_provider = os.getenv("GATEWAY_TTS_PROVIDER") or "off"
-    if provider not in ("hermes", "openai", "openai-direct", "off", "sol") or tts_provider not in ("off", "sol"):
+    tts_provider = configured_tts_provider()
+    if provider not in ("hermes", "openai", "openai-direct", "off", "sol"):
         raise ValueError("Unsupported gateway speech provider.")
     if provider == "openai" and not os.getenv("HERMES_PYTHON"):
         raise ValueError("OpenAI transcription requires the Hermes runtime.")
@@ -133,9 +133,7 @@ def configure_webhook(ledger, stack):
     if provider == "openai-direct":
         transcriber = OpenAIDirectTranscriber(os.getenv("OPENAI_TRANSCRIPTION_API_KEY"))
     if "sol" in (provider, tts_provider):
-        from buildsol import Sol
-
-        sol = stack.enter_context(Sol(api_key=os.environ["SOL_API_KEY"], timeout=60, max_retries=0))
+        sol = configure_sol(stack, timeout=60)
         if provider == "sol":
             transcriber = SolTranscriber(sol)
         if tts_provider == "sol":

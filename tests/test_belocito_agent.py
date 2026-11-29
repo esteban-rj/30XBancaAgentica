@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -11,7 +12,9 @@ from unittest.mock import Mock, patch
 
 from banking.belo_capabilities import descriptor
 from gateway.belocito import AgentUnavailable, BELO_ACCOUNT_READS, BELO_PREVIEWS, PRIOR_CONNECTOR, TurnTools, respond
+from gateway.belocito_memory import WEEKLY_SPENDING
 from gateway.clients import BelocitoClient
+from gateway.conversation import RecentConversation
 from gateway.hermes_intent_service import handler_for
 from tests.test_hermes_intent_service import Stream, chunk
 
@@ -284,6 +287,115 @@ class BelocitoTests(unittest.TestCase):
         self.belo.call.assert_not_called()
         self.memory.call.assert_not_called()
 
+    def test_spoken_weekly_spending_compares_only_explicit_comparable_totals(self):
+        supplied = "Gasté 80 COP esta semana y 100 COP la semana pasada en el mismo tramo. ¿En cuánto cambió el gasto?"
+        mixed = "Gasté 80 COP esta semana y 100 USDC la semana pasada en el mismo tramo. ¿En cuánto cambió el gasto?"
+        details = ("Gasté 80 COP y 10 USDC esta semana y 100 COP y 5 USDC la semana pasada en el mismo tramo. "
+                   "¿En cuánto cambió el gasto? Incluye todas las monedas.")
+        cases = {supplied: "Gastaste un 20 por ciento menos.",
+                 supplied.replace("80 COP", "96,75 COP"): "Gastaste cerca de un 3 por ciento menos.",
+                 mixed: "¿En qué moneda quieres comparar tus gastos? Necesito el total de ambas semanas en esa moneda.",
+                 supplied + " Dame el detalle por moneda.": "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos.",
+                 details: "80 COP esta semana y 100 COP la semana pasada. Gastaste un 20 por ciento menos. "
+                          "10 USDC esta semana y 5 USDC la semana pasada. Gastaste un 100 por ciento más.",
+                 supplied.replace("100 COP", "0 COP"): "El porcentaje no se puede calcular porque la semana pasada el gasto fue cero."}
+        model = Mock()
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                result = respond(question, BINDING, PROFILE, TURN, voice=True, call=model, belo=self.belo,
+                                 memory=self.memory, linked=self.linked)
+                self.assertEqual(result, expected)
+        model.assert_not_called()
+        self.belo.call.assert_not_called()
+
+    def test_spoken_weekly_spending_keeps_model_fallback_grounded(self):
+        def model(**request):
+            prompt = request["messages"][0]["content"]
+            self.assertIn("give only the percentage", prompt)
+            self.assertIn("unless the user asks for details or all currencies", prompt)
+            self.assertIn("Compare equal elapsed parts of each week", prompt)
+            self.assertIn("only if every conversion is verified", prompt)
+            return Stream(chunk("Necesito totales comparables para calcular el cambio.", "stop"))
+
+        answer = respond("¿Qué tanto cambió mi gasto esta semana?", BINDING, PROFILE, TURN, voice=True, call=model,
+                         belo=self.belo, memory=self.memory, linked=self.linked)
+        self.assertEqual(answer, "Necesito totales comparables para calcular el cambio.")
+        self.memory.call.assert_not_called()
+
+    def test_monthly_spending_starts_with_a_summary_and_only_expands_on_request(self):
+        current = datetime.now(timezone.utc)
+        period = current.strftime("%Y-%m")
+        self.memory = tool_owner("monthly_spending", data={
+            "as_of": current.date().isoformat(), "period": period, "previous_period": "2026-10",
+            "previous_available": True, "category_available": True,
+            "monthly": [{"currency": "COP", "current": "130.65", "previous": "100", "change_percent": "30.65"}],
+            "categories": [{"category": "Netflix", "currency": "COP", "amount": "130.65"}],
+        })
+        for voice in (False, True):
+            with self.subTest(voice=voice):
+                self.memory.call.reset_mock()
+                history = RecentConversation()
+                model = Mock(return_value=tool_stream("monthly_spending", {"language": "es"}))
+                args = {"session": "d" * 64, "history": history, "voice": voice, "call": model,
+                        "belo": self.belo, "memory": self.memory, "linked": self.linked}
+                result = respond("¿Cuánto gasté en subscripciones respecto al mes anterior?",
+                                 BINDING, PROFILE, TURN, **args)
+                percentage = "cerca de un 31 por ciento" if voice else "un 30,65 %"
+                self.assertEqual(result, f"Este mes gastaste {percentage} más en suscripciones que el mes pasado. ¿Quieres el desglose?")
+                self.memory.call.assert_called_once_with("monthly_spending", {"category": "subscriptions", "language": "es"})
+                expanded = respond("Sí, por favor.", BINDING, PROFILE, "e" * 64, **args)
+                self.assertIn("Netflix · 130,65 COP", expanded)
+                self.assertIn("COP · 130,65 / 100 (30,65 %)", expanded)
+                self.assertEqual(model.call_count, 1)
+                self.memory.call.assert_called_with("monthly_spending",
+                                                    {"category": "subscriptions", "language": "es", "month": period})
+
+    def test_weekly_spending_tool_uses_only_the_verified_report_to_form_the_spoken_reply(self):
+        self.memory.tools.return_value = [WEEKLY_SPENDING]
+        report = [{"currency": "USD", "current": "80", "previous": "100"}]
+        self.memory.call.return_value = {"as_of": "2026-11-25T13:00:00-05:00", "weekly": report}
+        cases = ((False, {}, "Gastaste un 20 por ciento menos."),
+                 (True, {}, "¿En qué moneda quieres comparar el gasto?"),
+                 (True, {"currency": "USD"}, "Gastaste un 20 por ciento menos."),
+                 (True, {"details": True}, "80 USD esta semana y 100 USD la semana pasada. Gastaste un 20 por ciento menos. "
+                  "10 COP esta semana y 5 COP la semana pasada. Gastaste un 100 por ciento más."))
+        for multiple, options, expected in cases:
+            if multiple and len(report) == 1:
+                report.append({"currency": "COP", "current": "10", "previous": "5"})
+            args = {"language": "es", **options}
+
+            def model(**request):
+                last = request["messages"][-1]
+                if last["role"] == "user":
+                    return tool_stream("weekly_spending", args)
+                evidence = json.loads(last["content"])
+                self.assertEqual(set(evidence), {"display", "status"})
+                self.assertEqual(evidence["status"], "available")
+                return Stream(chunk("Gastaste 99 por ciento más en ETH.", "stop"))
+
+            with self.subTest(options=options):
+                result = respond("¿Cuánto cambió mi gasto esta semana?", BINDING, PROFILE, TURN, voice=True,
+                                 call=model, belo=self.belo, memory=self.memory, linked=self.linked)
+                self.assertEqual(result, expected)
+
+    def test_spoken_anomaly_count_and_written_breakdown_use_the_scoped_report(self):
+        self.memory = tool_owner("spending_anomalies", data={
+            "as_of": "2026-11-25", "period": "2026-11", "anomalies": [
+                {"date": "2026-11-23", "category": "food", "currency": "USD", "amount": "95.32"},
+                {"date": "2026-11-17", "category": "transport", "currency": "COP", "amount": "127000"},
+            ],
+        })
+        model = Mock(side_effect=[tool_stream("spending_anomalies", {"language": "es"}),
+                                  Stream(chunk("He revisado el informe.", "stop"))])
+        args = {"session": "d" * 64, "history": RecentConversation(), "call": model,
+                "belo": self.belo, "memory": self.memory, "linked": self.linked}
+        answer = respond("¿Tuve gastos inusuales?", BINDING, PROFILE, TURN, voice=True, **args)
+        self.assertEqual(answer, "Encontré 2 gastos inusuales en noviembre de 2026. ¿Quieres el desglose?")
+        details = respond("Sí, por favor.", BINDING, PROFILE, "e" * 64, **args)
+        self.assertIn("Alimentación · 95,32 USD", details)
+        self.assertIn("Transporte · 127.000 COP", details)
+        self.memory.call.assert_called_with("spending_anomalies", {"language": "es", "month": "2026-11"})
+
     def test_collection_instructions_never_issue_a_payment_or_an_address(self):
         answer = self.ask("¿Me generas un enlace para que alguien me pague?", lambda **request:
                           tool_stream("belopay_collection_help", {"language": "es"}))
@@ -304,8 +416,13 @@ class BelocitoTests(unittest.TestCase):
             self.assertNotEqual(claim, tools.finish(claim))
 
     def test_identity_and_unverified_balance_after_obligation_read(self):
-        reply = "I’m BELOCITO. What do you need?"
-        self.assertEqual(self.ask("Who are you?", lambda **kwargs: Stream(chunk(reply, "stop"))), reply)
+        reply = "I’m Beli. What do you need?"
+
+        def model(**request):
+            self.assertIn("introduce yourself as Beli", request["messages"][0]["content"])
+            return Stream(chunk(reply, "stop"))
+
+        self.assertEqual(self.ask("Who are you?", model), reply)
         self.memory.call.return_value = {"obligations": [{"label": "Rent", "currency": "COP", "amount": "120"}]}
         tools = TurnTools("Review my bills", BINDING, self.belo, self.memory, self.linked)
         tools.run("list_obligations", {})
@@ -338,6 +455,7 @@ class BelocitoTests(unittest.TestCase):
             try:
                 for bad in ({"binding": True}, {"turn": ""}, {"profile": PROFILE.upper()}, {"allowed_writes": []},
                             {"session": None}, {"session": ""}, {"session": PROFILE.upper()}, {"session": "f" * 63},
+                            {"voice": True}, {"session": "d" * 64, "voice": "true"},
                             {"retry": True}, {"retry": False}, {"session": "d" * 64, "retry": 1},
                             {"session": "d" * 64, "retry": "true"}, {"session": "d" * 64, "retry": None}):
                     self.assertEqual(post({**payload, **bad})[0], 400)
@@ -348,6 +466,8 @@ class BelocitoTests(unittest.TestCase):
                 client.host = f"127.0.0.1:{server.server_port}"
                 self.assertEqual(client.respond(**payload, session="d" * 64), "Hello")
                 responder.assert_called_with(**payload, session="d" * 64)
+                self.assertEqual(client.respond(**payload, session="d" * 64, voice=True), "Hello")
+                responder.assert_called_with(**payload, session="d" * 64, voice=True)
                 for retry in (True, False):
                     self.assertEqual(client.respond(**payload, session="d" * 64, retry=retry), "Hello")
                     responder.assert_called_with(**payload, session="d" * 64, retry=retry)

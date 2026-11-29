@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from gateway.analytics import CATEGORY_LABELS, dashboard_snapshot, month_start
+from gateway.analytics import CATEGORY_LABELS, STAGING_HISTORY_MONTHS, dashboard_snapshot, month_start
 from gateway.channel import conversation_session
 from gateway.telegram_channel import TelegramChannel
 
@@ -62,12 +62,13 @@ def saved_obligations(path, profile):
         return [dict(row) for row in rows]
 
 
-def report_month(period, today):
-    months = [month_start(today, -offset).isoformat()[:7] for offset in range(REPORT_MONTHS)]
+def report_month(period, today, *, environment="production"):
+    limit = STAGING_HISTORY_MONTHS + 1 if environment == "staging" else REPORT_MONTHS
+    months = [month_start(today, -offset).isoformat()[:7] for offset in range(limit)]
     if period is None or period == months[0]:
         return today, months
     if period not in months:
-        raise RequestError(400, "Choose one of the last seven months in YYYY-MM format.")
+        raise RequestError(400, "Choose a month in the available report window.")
     year, month = map(int, period.split("-"))
     return date(year, month, monthrange(year, month)[1]), months
 
@@ -87,7 +88,7 @@ class OwnerDashboard:
 
     def snapshot(self, period=None):
         today = datetime.now(timezone.utc).date()
-        report_day, months = report_month(period, today)
+        report_day, months = report_month(period, today, environment=self.environment)
         selected = report_day.isoformat()[:7]
         account = owner_binding(self.bindings)
         data = {"environment": self.environment, "paired": account is not None,

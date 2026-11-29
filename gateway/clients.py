@@ -91,13 +91,15 @@ class BelocitoClient:
                         return notice
                 raise ValueError("Invalid income notification")
 
-    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted, private_reference=None):
+    def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted, private_reference=None, voice=False):
         result = None
         payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
         if self.channel == "telegram":
             payload["channel"] = self.channel
         if session is not None:
             payload["session"] = session
+        if voice:
+            payload["voice"] = True
         if private_reference is not None:
             payload["private_reference"] = private_reference
         if retry is not self._omitted:

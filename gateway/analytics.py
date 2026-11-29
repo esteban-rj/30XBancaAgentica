@@ -12,7 +12,8 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from banking import hermes_mcp
-from banking.belo_capabilities import currency, instant, positive
+from banking.belo_capabilities import currency, instant, positive, text_value
+from banking.recurring_fixture import PLANS
 
 
 KEY = re.compile(r"[0-9a-f]{64}")
@@ -39,19 +40,26 @@ KIND = "monthly_spending_increase"
 UNUSUAL = "unusual_spending"
 INCOME = "income_above_amount"
 MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
+BOGOTA = timezone(timedelta(hours=-5))
+STAGING_HISTORY_MONTHS = 12
+STAGING_HISTORY_VERSION = 1
+SUBSCRIPTION_MERCHANTS = tuple(merchant for merchant, plan in PLANS.items() if plan[0] == "subscription")
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS environment (id INTEGER PRIMARY KEY CHECK(id=1), source TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS imports (
-        scope TEXT PRIMARY KEY, completed TEXT, since TEXT, through TEXT, page INTEGER NOT NULL DEFAULT 1, first_day TEXT
+        scope TEXT PRIMARY KEY, completed TEXT, since TEXT, through TEXT, page INTEGER NOT NULL DEFAULT 1,
+        first_day TEXT, history_version INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS movements (
         scope TEXT NOT NULL, id TEXT NOT NULL, date TEXT NOT NULL, currency TEXT NOT NULL,
-        amount TEXT NOT NULL, direction TEXT NOT NULL, category TEXT NOT NULL, occurred_at TEXT, PRIMARY KEY(scope,id)
+        amount TEXT NOT NULL, direction TEXT NOT NULL, category TEXT NOT NULL, occurred_at TEXT,
+        merchant TEXT, PRIMARY KEY(scope,id)
     );
     CREATE INDEX IF NOT EXISTS dated_movements ON movements(scope,date);
     CREATE TABLE IF NOT EXISTS incoming (
         scope TEXT NOT NULL, id TEXT NOT NULL, date TEXT NOT NULL, currency TEXT NOT NULL,
-        amount TEXT NOT NULL, direction TEXT NOT NULL, category TEXT NOT NULL, occurred_at TEXT, PRIMARY KEY(scope,id)
+        amount TEXT NOT NULL, direction TEXT NOT NULL, category TEXT NOT NULL, occurred_at TEXT,
+        merchant TEXT, PRIMARY KEY(scope,id)
     );
     CREATE TABLE IF NOT EXISTS rules (
         scope TEXT NOT NULL, profile TEXT NOT NULL, id TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL,
@@ -128,11 +136,18 @@ def open_database(path, *, readonly=False, expected_source=None):
                 db.execute("INSERT OR IGNORE INTO environment VALUES(1,?)", (environment(),))
         if db.execute("SELECT source FROM environment WHERE id=1").fetchone()[0] != (expected_source or environment()):
             raise ValueError("Analytics database belongs to another environment.")
-        if not readonly and db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        if not readonly and db.execute("PRAGMA user_version").fetchone()[0] < 2:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
                     migrate(db)
+                if version < 2:
+                    for table, column, kind in (("imports", "history_version", "INTEGER NOT NULL DEFAULT 0"),
+                                                ("movements", "merchant", "TEXT"), ("incoming", "merchant", "TEXT")):
+                        if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                    db.execute("PRAGMA user_version=2")
         return db
     except BaseException:
         db.close()
@@ -170,7 +185,8 @@ def decimal_text(amount):
 
 def movement(raw, first, last):
     fields = {"id", "date", "currency", "amount", "direction", "category"}
-    if type(raw) is not dict or not fields <= raw.keys() <= fields | {"occurred_at"}:
+    optional = {"occurred_at", "merchant"} if environment() == "staging" else {"occurred_at"}
+    if type(raw) is not dict or not fields <= raw.keys() <= fields | optional:
         raise ValueError("Invalid transaction fields.")
     if not all(isinstance(value, str) for value in raw.values()):
         raise ValueError("Invalid transaction values.")
@@ -181,24 +197,27 @@ def movement(raw, first, last):
     occurred = instant(raw["occurred_at"]) if "occurred_at" in raw else None
     if occurred and (occurred.date() != day or not first <= occurred <= last):
         raise ValueError("Transaction date differs from its timestamp.")
+    merchant = text_value(raw["merchant"]) if "merchant" in raw else None
     return (raw["id"], day.isoformat(), currency(raw["currency"]).upper(), decimal_text(Decimal(positive(raw["amount"]))),
-            raw["direction"], raw["category"], occurred.isoformat(timespec="microseconds") if occurred else None)
+            raw["direction"], raw["category"], occurred.isoformat(timespec="microseconds") if occurred else None, merchant)
 
 
 def stage_rows(db, scope, rows):
     for identifier, *values in rows:
-        prior = db.execute("""SELECT date,currency,amount,direction,category,occurred_at FROM incoming WHERE scope=? AND id=?
+        prior = db.execute("""SELECT date,currency,amount,direction,category,occurred_at,merchant FROM incoming WHERE scope=? AND id=?
                               UNION ALL
-                              SELECT date,currency,amount,direction,category,occurred_at FROM movements WHERE scope=? AND id=?""",
+                              SELECT date,currency,amount,direction,category,occurred_at,merchant FROM movements WHERE scope=? AND id=?""",
                            (scope, identifier, scope, identifier))
         for old in prior:
             if (list(old[:4]) != values[:4] or old[4] != "other" and values[4] not in (old[4], "other")
-                    or old[5] and values[5] and old[5] != values[5]):
+                    or old[5] and values[5] and old[5] != values[5]
+                    or old[6] and values[6] and old[6] != values[6]):
                 raise ValueError("Conflicting settled transaction reference.")
             if values[4] == "other":
                 values[4] = old[4]
             values[5] = values[5] or old[5]
-        db.execute("INSERT OR REPLACE INTO incoming VALUES(?,?,?,?,?,?,?,?)", (scope, identifier, *values))
+            values[6] = values[6] or old[6]
+        db.execute("INSERT OR REPLACE INTO incoming VALUES(?,?,?,?,?,?,?,?,?)", (scope, identifier, *values))
 
 
 def history_rpc(binding, request):
@@ -208,6 +227,8 @@ def history_rpc(binding, request):
 def sync_history(path, profile, binding, *, now=None, fetch=history_rpc, page_budget=1):
     scope = account_scope(profile, binding)
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    staging = environment() == "staging"
+    window = month_start(now, -STAGING_HISTORY_MONTHS if staging else -6)
     with closing(open_database(path)) as db:
         for _ in range(page_budget):
             with db:
@@ -215,12 +236,13 @@ def sync_history(path, profile, binding, *, now=None, fetch=history_rpc, page_bu
                 db.execute("INSERT OR IGNORE INTO imports(scope) VALUES(?)", (scope,))
                 state = db.execute("SELECT * FROM imports WHERE scope=?", (scope,)).fetchone()
                 if state["through"] is None:
-                    if state["completed"] and state["completed"][:10] >= now.date().isoformat():
+                    backfill = staging and state["history_version"] < STAGING_HISTORY_VERSION
+                    if not backfill and state["completed"] and state["completed"][:10] >= now.date().isoformat():
                         refresh = staging_refresh_seconds()
                         if refresh is None or (now - datetime.fromisoformat(state["completed"])).total_seconds() < refresh:
                             return True
-                    earliest = month_start(now, -6)
-                    if state["completed"]:
+                    earliest = window
+                    if state["completed"] and not backfill:
                         completed_day = date.fromisoformat(state["completed"][:10])
                         overlap = completed_day - timedelta(days=2)
                         earliest = (min(earliest, overlap) if completed_day.isocalendar()[:2] != now.date().isocalendar()[:2]
@@ -250,8 +272,11 @@ def sync_history(path, profile, binding, *, now=None, fetch=history_rpc, page_bu
                     continue
                 db.execute("INSERT OR REPLACE INTO movements SELECT * FROM incoming WHERE scope=?", (scope,))
                 db.execute("DELETE FROM incoming WHERE scope=?", (scope,))
-                db.execute("""UPDATE imports SET first_day=COALESCE(first_day,?),since=NULL,through=NULL,page=1,
-                              completed=? WHERE scope=?""", (start[:10], end, scope))
+                beginning = start[:10]
+                version = STAGING_HISTORY_VERSION if staging and date.fromisoformat(beginning) <= window else 0
+                db.execute("""UPDATE imports SET first_day=MIN(COALESCE(first_day,?),?),since=NULL,through=NULL,page=1,
+                              completed=?,history_version=MAX(history_version,?) WHERE scope=?""",
+                           (beginning, beginning, end, version, scope))
                 return True
     return False
 
@@ -260,6 +285,44 @@ def totals(rows):
     result = defaultdict(Decimal)
     for row in rows:
         result[row["currency"]] += Decimal(row["amount"])
+    return result
+
+
+def weekly_spending_snapshot(path, profile, binding, *, now=None, include_expenses=False):
+    scope = account_scope(profile, binding)
+    empty = {"as_of": None, "weekly": []}
+    if environment() != "staging" or not Path(path).is_file():
+        return empty
+    now = (now or datetime.now(timezone.utc)).astimezone(BOGOTA)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now.weekday())
+    length = timedelta(days=7)
+    previous_start = start - length
+    with closing(open_database(path, readonly=True, expected_source="staging")) as db, db:
+        db.execute("BEGIN")
+        state = db.execute("SELECT completed,first_day FROM imports WHERE scope=?", (scope,)).fetchone()
+        if not state or not state["completed"] or not state["first_day"]:
+            return empty
+        imported_from = datetime.combine(date.fromisoformat(state["first_day"]), datetime.min.time(), timezone.utc)
+        as_of = min(instant(state["completed"]).astimezone(BOGOTA), now)
+        if as_of.date() != now.date() or previous_start < imported_from:
+            return empty
+        rows = db.execute("""SELECT date,currency,amount,occurred_at,category FROM movements WHERE scope=? AND direction='expense'
+                             AND date BETWEEN ? AND ?""",
+                          (scope, previous_start.astimezone(timezone.utc).date().isoformat(),
+                           as_of.astimezone(timezone.utc).date().isoformat())).fetchall()
+    if any(not row["occurred_at"] for row in rows):
+        return empty
+    timestamped = [(instant(row["occurred_at"]), row) for row in rows]
+    current_rows = [row for at, row in timestamped if start <= at <= as_of]
+    previous_rows = [row for at, row in timestamped if previous_start <= at <= as_of - length]
+    with localcontext() as context:
+        context.prec = 80
+        current, previous = totals(current_rows), totals(previous_rows)
+    result = {"as_of": as_of.isoformat(), "weekly": [
+        {"currency": unit, "current": decimal_text(current[unit]), "previous": decimal_text(previous[unit])}
+        for unit in sorted(current.keys() | previous.keys())]}
+    if include_expenses:
+        result.update(expense_periods(current_rows, previous_rows))
     return result
 
 
@@ -278,12 +341,39 @@ def baseline_stats(rows):
     return thresholds
 
 
-def spending_report(db, scope, today):
+def spending_filter(category):
+    if category is None:
+        return "", ()
+    if category == "subscriptions":
+        placeholders = ",".join("?" for _ in SUBSCRIPTION_MERCHANTS)
+        return f" AND merchant IN ({placeholders})", SUBSCRIPTION_MERCHANTS
+    if not isinstance(category, str) or category not in CATEGORY_LABELS:
+        raise ValueError("Unknown spending category.")
+    return " AND category=?", (category,)
+
+
+def expense_periods(current, previous):
+    def grouped(rows):
+        by_day = defaultdict(Decimal)
+        with localcontext() as context:
+            context.prec = 80
+            for row in rows:
+                by_day[row["date"], row["currency"], row["category"]] += Decimal(row["amount"])
+        return [{"date": day, "currency": unit, "category": category, "amount": decimal_text(amount)}
+                for (day, unit, category), amount in sorted(by_day.items())]
+
+    return {"current_expenses": grouped(current), "previous_expenses": grouped(previous)}
+
+
+def spending_report(db, scope, today, *, spending_category=None, include_expenses=False):
     current_start = month_start(today).isoformat()
     previous_start = month_start(today, -1).isoformat()
-    rows = db.execute("""SELECT date,currency,amount,category FROM movements WHERE scope=? AND direction='expense'
-                         AND date BETWEEN ? AND ? ORDER BY date,id""",
-                      (scope, month_start(today, -3).isoformat(), today.isoformat())).fetchall()
+    condition, category_args = spending_filter(spending_category)
+    grouping = "merchant" if spending_category == "subscriptions" else "category"
+    rows = db.execute(f"""SELECT date,currency,amount,{grouping} AS category FROM movements
+                          WHERE scope=? AND direction='expense' AND date BETWEEN ? AND ? {condition}
+                          ORDER BY date,id""",
+                      (scope, month_start(today, -3).isoformat(), today.isoformat(), *category_args)).fetchall()
     current = [row for row in rows if row["date"] >= current_start]
     previous = [row for row in rows if previous_start <= row["date"] < current_start]
     with localcontext() as context:
@@ -310,11 +400,14 @@ def spending_report(db, scope, today):
                     anomalies.append({**dict(row), "mean": decimal_text(mean.quantize(Decimal("0.0001"))),
                                       "standard_deviation": decimal_text(deviation.quantize(Decimal("0.0001"))),
                                       "sample_count": count})
-    return {"monthly": monthly, "anomalies": anomalies[:20],
-            "categories": [{"category": category, "currency": unit, "amount": decimal_text(amount)}
-                           for (category, unit), amount in sorted(categories.items())],
-            "daily": [{"date": day, "currency": unit, "amount": decimal_text(amount)}
-                      for (day, unit), amount in sorted(daily.items())]}
+    result = {"monthly": monthly, "anomalies": anomalies[:20],
+              "categories": [{"category": category, "currency": unit, "amount": decimal_text(amount)}
+                             for (category, unit), amount in sorted(categories.items())],
+              "daily": [{"date": day, "currency": unit, "amount": decimal_text(amount)}
+                        for (day, unit), amount in sorted(daily.items())]}
+    if include_expenses:
+        result.update(expense_periods(current, previous))
+    return result
 
 
 def check_month(value):
@@ -323,7 +416,8 @@ def check_month(value):
     return date.fromisoformat(value + "-01")
 
 
-def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=None, month=None, active_sessions=None):
+def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=None, month=None, active_sessions=None,
+                       spending_category=None, include_expenses=False):
     scope = account_scope(profile, binding)
     today = today or datetime.now(timezone.utc).date()
     requested = check_month(month) if month is not None else None
@@ -331,6 +425,9 @@ def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=No
     empty = {"as_of": None, "source": None, "transactions": [], "skills": [], "monthly": [], "daily": [],
              "categories": [], "anomalies": [], "period": period.strftime("%Y-%m"),
              "previous_period": month_start(period, -1).strftime("%Y-%m"), "months": []}
+    condition, category_args = spending_filter(spending_category)
+    if spending_category is not None:
+        empty["category_available"] = False
     if not Path(path).is_file():
         return empty
     with closing(open_database(path, readonly=True, expected_source=expected_source)) as db, db:
@@ -352,10 +449,27 @@ def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=No
         result["period"] = last_day.strftime("%Y-%m")
         result["previous_period"] = month_start(last_day, -1).strftime("%Y-%m")
         earliest = requested.isoformat() if requested else state["first_day"]
-        recent = db.execute("""SELECT date,amount,currency,direction,category FROM movements WHERE scope=?
-                               AND date BETWEEN ? AND ? ORDER BY date DESC,occurred_at DESC,id LIMIT 50""",
-                            (scope, earliest, last_day.isoformat()))
-        return {**result, **spending_report(db, scope, last_day), "transactions": [dict(row) for row in recent]}
+        staging = result["source"] == "staging"
+        has_merchant = staging and "merchant" in {row[1] for row in db.execute("PRAGMA table_info(movements)")}
+        if spending_category == "subscriptions":
+            if not has_merchant:
+                return result
+            named = db.execute("""SELECT DISTINCT merchant FROM movements WHERE scope=? AND direction='expense'
+                                  AND date BETWEEN ? AND ? AND merchant IS NOT NULL""",
+                               (scope, month_start(last_day, -1).isoformat(), last_day.isoformat()))
+            if not any(row["merchant"] in PLANS for row in named):
+                return result
+        if spending_category is not None:
+            result["category_available"] = True
+            condition = " AND direction='expense'" + condition
+        recent = db.execute(f"""SELECT date,amount,currency,direction,category{',merchant' if has_merchant else ''}
+                                FROM movements WHERE scope=? AND date BETWEEN ? AND ? {condition}
+                                ORDER BY date DESC,occurred_at DESC,id LIMIT ?""",
+                            (scope, earliest, last_day.isoformat(), *category_args, 250 if staging else 50))
+        transactions = [{name: value for name, value in dict(row).items() if value is not None} for row in recent]
+        report = spending_report(db, scope, last_day, spending_category=spending_category,
+                                 include_expenses=include_expenses)
+        return {**result, **report, "transactions": transactions}
 
 
 def list_skills(db, scope, *, active_sessions=None):

@@ -107,7 +107,7 @@ class MacConnectorTests(unittest.TestCase):
         select.assert_called_once_with(Path("/data"), None, True, "issued-client")
         consent.assert_called_once_with("issued-client", 8765, None, compose_callback=True)
         serve.assert_called_once_with(TOKEN, 60, KEY, mode="compose")
-        broker.assert_called_once_with(pairing_digest(SENDER, KEY), TOKEN, "account:read", 67)
+        broker.assert_called_once_with(pairing_digest(SENDER, KEY), TOKEN, "account:read", 67, owner_reads=True)
         broker.return_value.__exit__.assert_called_once()
 
     def test_forwarded_callback_accepts_only_the_registered_host(self):

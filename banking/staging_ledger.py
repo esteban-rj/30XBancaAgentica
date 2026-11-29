@@ -10,6 +10,8 @@ from decimal import Decimal, ROUND_DOWN, localcontext
 
 from .balance_data import AMOUNT, SYMBOL
 from .belo_capabilities import instant
+from .recurring_fixture import STATEMENT, monthly_charges
+from .recurring_forecast import month_start
 from .staging_catalog import STAGING_PREVIEWS
 
 
@@ -90,6 +92,7 @@ class StagingLedger:
         with closing(self.connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, card TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS recurring_statement_days(account TEXT PRIMARY KEY, through TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS fixture_days(account TEXT PRIMARY KEY, through TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS balances(account TEXT NOT NULL,pocket TEXT NOT NULL,currency TEXT NOT NULL,
                     balance TEXT NOT NULL,PRIMARY KEY(account,pocket,currency));
@@ -116,6 +119,7 @@ class StagingLedger:
             if not db.execute("SELECT 1 FROM accounts").fetchone():
                 self.seed(db)
                 self.extend_fixture_days(db)
+                self.extend_recurring_statement(db)
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -133,6 +137,7 @@ class StagingLedger:
             db.execute("UPDATE collection_links SET pending=NULL WHERE pending IN "
                        "(SELECT id FROM proposals WHERE state='expired')")
             self.extend_fixture_days(db)
+            self.extend_recurring_statement(db)
             yield db
 
     def extend_fixture_days(self, db):
@@ -142,7 +147,8 @@ class StagingLedger:
             if through:
                 day = date.fromisoformat(through) + timedelta(days=1)
             else:
-                first = db.execute("SELECT min(created) FROM history WHERE account=?", (account,)).fetchone()[0]
+                first = db.execute("SELECT min(created) FROM history WHERE account=? AND "
+                                   "coalesce(json_extract(body,'$.fundingSource'),'') != ?", (account, STATEMENT)).fetchone()[0]
                 day = date.fromisoformat(first[:10]).replace(day=1) if first else now.date().replace(day=1)
             latest = None
             while day <= now.date():
@@ -160,6 +166,29 @@ class StagingLedger:
             if latest:
                 db.execute("INSERT INTO fixture_days VALUES(?,?) ON CONFLICT(account) DO UPDATE SET through=excluded.through",
                            (account, latest))
+
+    def extend_recurring_statement(self, db):
+        today = datetime.fromtimestamp(self.clock(), timezone.utc).date()
+        earliest = month_start(today, -12)
+        accounts = db.execute("""SELECT a.id,p.through FROM accounts a LEFT JOIN recurring_statement_days p
+                                 ON p.account=a.id""").fetchall()
+        for account, through in accounts:
+            since = max(earliest, date.fromisoformat(through) + timedelta(days=1)) if through else earliest
+            if since > today:
+                continue
+            month = month_start(since, 0)
+            while month <= today:
+                for charge in monthly_charges(account, month):
+                    posted = date.fromisoformat(charge["posted_on"])
+                    if since <= posted <= today:
+                        row = event(account, "payment", charge["currency"], str(charge["amount"]), "debit",
+                                    charge["spending_category"], charge["merchant"], fundingSource=STATEMENT,
+                                    obligationId=charge["id"], dueDate=charge["due_date"],
+                                    receipt={"counterparty": {"name": charge["merchant"]}})
+                        self.record(db, charge["transaction_id"], posted.isoformat() + "T00:00:00.000000Z", [row])
+                month = month_start(month, 1)
+            db.execute("""INSERT INTO recurring_statement_days VALUES(?,?) ON CONFLICT(account) DO UPDATE
+                          SET through=excluded.through""", (account, today.isoformat()))
 
     def fixture_entry(self, db, account, stamp, kind, quantity, category, label):
         key = str(uuid.uuid5(uuid.NAMESPACE_OID, encode([FIXTURE_CARD, account, stamp.date().isoformat(), kind])))

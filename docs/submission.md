@@ -1,7 +1,14 @@
-# 30X Agentic Banking
+<a name="meet-belocito"></a>
+<a name="meet-ana-de-belo"></a>
 
-BELOCITO helps a person manage their linked belo account by text or voice on WhatsApp. The Mac authenticates the sender, transcribes voice notes and uses Hermes to select tools from the account’s granted capabilities. The owner can check holdings, save obligations and review a quote before deciding whether to move money.
+# Meet Beli
 
-Try asking **“¿Cuánto ether tengo?”**, then **“Recuérdame la factura de energía cada mes”** with the amount and currency. To collect a payment, BELOCITO guides the owner to belopay in the mobile app. The Mac owner page handles decisions on transfers, swaps and Pix quotes.
+![Beli, a violet 3D assistant, with the belo and 30X logos](media/beli-cover.webp)
 
-[Architecture and use cases](ARCHITECTURE.md#use-case-flows)
+**Give your money a plan, in one chat.** Ask Beli to help you set aside part of a deposit, see which bills are coming up or estimate what you'll spend next month. Send a message or a voice note from WhatsApp or Telegram.
+
+**Your next step gets easier.** Beli can help you choose a vault, see if a charge stands out or find a subscription you could drop. Each proposed movement comes with terms you can review.
+
+**Try the conversations.** Use fictional money to see how Beli handles a deposit, a collection link, a payment quote or a forecast. The walkthrough also shows what's planned for automatic payments, better timing for moving savings, and vault returns in USD. [See Beli in chat](../README.md#what-you-can-ask-beli) · [Explore the dashboard](../README.md#your-money-at-a-glance)
+
+Built for the belo Agentic Banking challenge at the 30X Hackathon. [belo](https://www.belo.app/co) · [30X Hackathon](https://hackathon.30x.com/)

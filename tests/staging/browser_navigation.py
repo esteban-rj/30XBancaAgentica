@@ -1,5 +1,6 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from threading import Event
 from unittest.mock import patch
 
@@ -32,16 +33,19 @@ class DashboardNavigationTests(StagingDashboardFixture):
                 expect(page.locator(selector)).to_be_visible(visible=filtered)
 
         page.goto(f"http://127.0.0.1:{self.server.server_port}/#anomalies")
-        expect(page.locator("#welcome .brand-mark")).to_have_js_property("naturalWidth", 384)
+        expect(page.locator("#welcome .brand-mark")).to_have_js_property("naturalWidth", 640)
+        expect(page.locator("#welcome .brand")).to_have_text("Beli")
+        expect(page).to_have_title("Beli · Sign in")
         icon = page.locator('link[rel="icon"]')
-        expect(icon).to_have_attribute("sizes", "32x32")
+        expect(icon).to_have_attribute("href", "/belocito-3d.webp")
         icon_response = page.request.get(icon.evaluate("link => link.href"))
-        self.assertEqual(icon_response.headers["content-type"], "image/png")
-        self.assertEqual(icon_response.body()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(icon_response.headers["content-type"], "image/webp")
+        self.assertEqual(icon_response.body()[8:12], b"WEBP")
         page.get_by_label("Owner access key").fill(OWNER_KEY)
         page.get_by_role("button", name="Sign in").click()
         check_view("anomalies", "Spending anomalies")
-        expect(page.locator(".sidebar .brand-mark")).to_have_js_property("naturalWidth", 384)
+        expect(page.locator(".sidebar .brand-mark")).to_have_js_property("naturalWidth", 640)
+        expect(page.locator(".sidebar .brand")).to_have_accessible_name("Beli overview")
         page.reload()
         check_view("anomalies", "Spending anomalies")
         for route, title in (("transactions", "Transactions"), ("obligations", "Obligations"), ("skills", "Saved skills")):
@@ -61,6 +65,56 @@ class DashboardNavigationTests(StagingDashboardFixture):
         page.goto(f"http://127.0.0.1:{self.server.server_port}/#unknown-view")
         page.reload()
         check_view("overview", "Account overview")
+
+    def test_monthly_currency_panel_uses_existing_session_and_both_languages(self):
+        self.seed()
+        market = self.server.portfolio_market
+        currencies = {"assets": ["COP", "BTC", "TST"]}
+        rates = [{"base": "USD", "quote": unit, "date": day, "rate": Decimal(value)}
+                 for unit, day, value in (
+                     ("COP", "2026-02-27", "4000"), ("COP", "2026-03-31", "3800"),
+                     ("BTC", "2026-02-28", "0.00002"), ("BTC", "2026-03-31", "0.000025"),
+                 )]
+        with patch.object(market, "request", return_value=currencies), patch.object(
+                market, "read_rates", return_value=rates), patch.object(market, "today", return_value=date(2026, 3, 31)):
+            page = self.open_page("es-CO")
+            page.set_viewport_size({"width": 390, "height": 850})
+            page.goto(f"http://127.0.0.1:{self.server.server_port}/#overview")
+            expect(page.locator("#market-assets")).to_be_hidden()
+            page.get_by_label("Clave de acceso del titular").fill(OWNER_KEY)
+            page.get_by_role("button", name="Iniciar sesión").click()
+            page.get_by_role("button", name="Consultar mis monedas").click()
+            expect(page.locator(".market-mascot")).to_have_js_property("naturalWidth", 640)
+            expect(page.locator("#market-assets")).to_contain_text("Se valorizó")
+            expect(page.locator("#market-assets")).to_contain_text("Se devaluó")
+            expect(page.locator("#market-assets")).to_contain_text("Datos insuficientes")
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.locator(".toolbar [data-language-picker]").select_option("en")
+            expect(page.get_by_role("heading", name="Your currencies against USD")).to_be_visible()
+            expect(page.locator("#market-assets")).to_contain_text("Appreciated")
+            page.get_by_role("button", name="Sign out").click()
+            expect(page.locator("#market-assets > li")).to_have_count(0)
+
+    def test_transaction_history_shows_staging_merchants_for_the_selected_month(self):
+        today = datetime.now(timezone.utc).date()
+        older = month_start(today, -12)
+        self.seed(extra_movements=[
+            {"id": "c" * 64, "date": today.isoformat(), "amount": "30900", "currency": "COP",
+             "category": "leisure", "direction": "expense", "merchant": "Netflix"},
+            {"id": "f" * 64, "date": older.isoformat(), "amount": "18900", "currency": "COP",
+             "category": "food", "direction": "expense", "merchant": "Rappi Pro"},
+        ])
+        page = self.open_page("es-CO")
+        page.goto(f"http://127.0.0.1:{self.server.server_port}/#transactions")
+        page.get_by_label("Clave de acceso del titular").fill(OWNER_KEY)
+        page.get_by_role("button", name="Iniciar sesión").click()
+        expect(page.locator("#currency")).to_have_value("all")
+        expect(page.locator("#transaction-rows")).to_contain_text("Netflix")
+        expect(page.locator("#transaction-rows")).to_contain_text("Compras")
+        page.locator("#report-month").select_option(older.isoformat()[:7])
+        expect(page.locator("#transaction-rows")).to_contain_text("Rappi Pro")
+        expect(page.locator("#transaction-rows")).to_contain_text("18.900 COP")
+        expect(page.locator("#transaction-rows")).not_to_contain_text("Netflix")
 
     def test_language_choice_across_account_views(self):
         prior = month_start(datetime.now(timezone.utc).date(), -1)
@@ -87,7 +141,7 @@ class DashboardNavigationTests(StagingDashboardFixture):
         workspace.get_by_role("combobox", name="Language", exact=True).select_option("es")
         expect(page.locator("#view-title")).to_have_text("Gastos inusuales")
         expect(page.locator("#anomaly-list")).to_contain_text("Compras")
-        expect(page).to_have_title("BELOCITO · Gastos inusuales")
+        expect(page).to_have_title("Beli · Gastos inusuales")
         page.reload()
         expect(document).to_have_attribute("lang", "es")
         expect(page.locator("#view-anomalies")).to_be_visible()
@@ -144,6 +198,8 @@ class DashboardNavigationTests(StagingDashboardFixture):
                 patch.object(self.approvals, "decide", side_effect=changed_quote) as decide:
             page.goto(f"{origin}/belo/approve/{identifier}")
             expect(page.locator("html")).to_have_attribute("lang", "en")
+            expect(page).to_have_title("Beli · Review belo transaction")
+            expect(page.locator(".brand")).to_contain_text("Beli")
             get_quote.assert_not_called()
             page.locator('[name="owner_key"]').fill(OWNER_KEY)
             page.get_by_role("button", name="Sign in").click()

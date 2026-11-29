@@ -9,8 +9,9 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+from banking.recurring_fixture import STATEMENT, synthetic_year
 from banking.staging_ledger import ACCOUNTS, FIXTURE_CARD, StagingLedger
-from banking.staging_provider import StagingProvider
+from banking.staging_provider import StagingProvider, analytics_row
 
 
 def key(label):
@@ -77,6 +78,48 @@ class StagingLoadTests(unittest.TestCase):
         entries = [json.loads(row[0]) for row in rows]
         signed = sum(Decimal(row["amount"]) * (-1 if row["direction"] == "debit" else 1) for row in entries)
         self.assertEqual(signed, sum(expected.values()))
+
+    def test_recurring_statements_backfill_once_without_changing_wallets_or_prior_receipts(self):
+        with patch.object(StagingLedger, "extend_recurring_statement", lambda self, db: None):
+            ledger, users = self.open()
+            users["luna"].call("belo_simulate_deposit", {"currency": "XTS", "amount": "12"}, key("existing"))
+            with closing(ledger.connect()) as db:
+                balances = set(db.execute("SELECT * FROM balances"))
+                original = set(db.execute("SELECT * FROM history"))
+                db.execute("DROP TABLE recurring_statement_days")
+        def statements(ledger):
+            with closing(ledger.connect()) as db:
+                return {row["id"]: json.loads(row["body"]) for row in db.execute(
+                    "SELECT id,body FROM history WHERE json_extract(body,'$.fundingSource')=?", (STATEMENT,))}
+        ledger, users = self.open()
+        activity = statements(ledger)
+        for account, expected in (("luna", 142), ("sol", 90)):
+            fixture = synthetic_year(account=account)
+            rows = {row["id"]: row for row in fixture["transactions"] if row["obligation_id"]}
+            with closing(ledger.connect()) as db:
+                actual = db.execute("SELECT count(*) FROM history WHERE account=? AND "
+                                    "json_extract(body,'$.fundingSource')=?", (account, STATEMENT)).fetchone()[0]
+                self.assertEqual(actual, expected)
+            for txn, reference in rows.items():
+                payment = activity[txn]
+                self.assertEqual(payment["obligationId"], reference["obligation_id"])
+                self.assertEqual((payment["currency"], payment["amount"], payment["createdAt"][:10]),
+                                 (reference["currency"], str(reference["amount"]), reference["posted_on"]))
+                self.assertEqual(analytics_row(payment)["merchant"], reference["merchant"])
+                self.assertNotIn("merchant", analytics_row({**payment, "fundingSource": "wallet"}))
+        with closing(ledger.connect()) as db:
+            self.assertEqual(balances, set(db.execute("SELECT * FROM balances")))
+            self.assertTrue(original <= set(db.execute("SELECT * FROM history")))
+        self.assertEqual(statements(self.open()[0]), activity)
+        self.now = datetime(2026, 12, 7, tzinfo=timezone.utc).timestamp()
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda user: user.call("belo_get_balances", {}), users.values()))
+        extended = statements(self.open()[0])
+        self.assertTrue(activity.keys() < extended.keys())
+        self.assertTrue(all(extended[k] == v for k, v in activity.items()))
+        self.assertEqual(sum(row["description"] == "Rappi Pro" and row["createdAt"].startswith("2026-12")
+                             for row in extended.values()), 1)
+        self.assertTrue(all(row["createdAt"][:10] <= "2026-12-07" for row in extended.values()))
 
     def test_backfill_preserves_existing_accounts_and_catches_up_missing_utc_days(self):
         with patch.object(StagingLedger, "extend_fixture_days", lambda self, db: None):

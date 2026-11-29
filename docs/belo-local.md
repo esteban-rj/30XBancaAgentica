@@ -1,6 +1,9 @@
-# Connect belo to BELOCITO in WhatsApp
+<a name="connect-belo-to-belocito-in-whatsapp"></a>
+<a name="connect-belo-to-ana-de-belo-in-whatsapp"></a>
 
-Authorize belo on the Mac and keep the connector running while you use BELOCITO. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. An expanded session keeps the belo access token in the connector's memory and separates the chat tools from owner approval. [WhatsApp balance flow](ARCHITECTURE.md#read-your-belo-balance-from-whatsapp)
+# Connect belo to Beli in WhatsApp
+
+Authorize belo on the Mac and keep the connector running while you use Beli. The WhatsApp gateway runs on the same Mac. Meta delivers messages through a webhook-only HTTPS tunnel. An expanded session keeps the belo access token in the connector's memory and separates the chat tools from owner approval. [WhatsApp balance flow](ARCHITECTURE.md#read-your-belo-balance-from-whatsapp)
 
 ## Authorize the connector on your Mac
 
@@ -14,12 +17,12 @@ Authorize belo on the Mac and keep the connector running while you use BELOCITO.
 3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. Open the consent URL from Terminal in a browser on this same Mac. Sign in to the intended belo account and review the requested scopes. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
 4. In the private WhatsApp chat with the test sender, send the full **`conecta belo …`** text printed in Terminal. The part after `belo` is a pairing digest specific to this phone number and connector run. Wait for **“Conector de belo vinculado”**. Keep provider tokens, sign-in codes and callback URLs out of chat.
 
-After sign-in, Terminal lists the scopes returned by belo, the requested scopes absent from the grant and the number of tools available to BELOCITO. The connector checks the authenticated MCP catalog and opens a Unix socket for the current pairing. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema. For a balance-only session, run the same command without `--expanded`.
+After sign-in, Terminal lists the scopes returned by belo, the requested scopes absent from the grant and the number of tools available to Beli. The connector checks the authenticated MCP catalog and opens a Unix socket for the current pairing. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema. For a balance-only session, run the same command without `--expanded`.
 
 ## Check the balance
 
-1. Send **`saldo`** as a new text message. Look for BELOCITO’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
-2. With the Mac still awake and connected, enable OpenAI transcription in the gateway and send a new WhatsApp voice note saying **“saldo”**. The gateway obtains a transcript, Hermes selects the tool and creates the reply, and WhatsApp delivers it as text.
+1. Send **`saldo`** as a new text message. Look for Beli’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
+2. With the Mac still awake and connected, enable OpenAI transcription and send a new WhatsApp voice note saying **“saldo”**. Beli replies in text. With spoken replies enabled, say **“Dime mi saldo en una nota de voz”** to hear an eligible answer. [Enable spoken replies](whatsapp.md#enable-spoken-replies)
 
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 
@@ -27,7 +30,7 @@ For a single asset, send **“¿Todavía tengo USDC disponible?”** or record *
 
 The expanded connector requests all 17 published scopes. The default balance session requests only `account:read`. Each chat tool requires a matching scope on the current grant and a compatible operation in the authenticated MCP catalog. [belo protected resource metadata](https://b2b.belo.app/.well-known/oauth-protected-resource)
 
-| Scope | What BELOCITO can do |
+| Scope | What Beli can do |
 | --- | --- |
 | `account:read` | Read available balances by asset. |
 | `contacts:read` | List contacts or look up a saved contact. |
@@ -71,8 +74,8 @@ Link the paired phone to an expanded connector running the current version with 
 
 With the Mac awake and the grant active, the gateway checks every two minutes while the paired phone's latest signed user message is within the WhatsApp customer service window. It stops shortly before the 24-hour cutoff and resumes after a new user message. An eligible reply in the chat can also include a question. Background checks pause during an active conversation decision. The gateway omits alerts outside the service window. Business-initiated messages outside that window require an approved message template. [WhatsApp Business Messaging Policy](https://business.whatsapp.com/policy)
 
-BELOCITO checks deposits created after opt-in. It recognizes a positive amount and the provider's `success` status. The transaction catalog also lists transfers but does not distinguish every incoming transfer from an outgoing one. Only entries classified as deposits qualify. BELOCITO reads one page of up to 50 movements per check, then revisits the history to pick up deposits that settle later. A backlog can delay an alert.
+Beli checks deposits created after opt-in. It recognizes a positive amount and the provider's `success` status. The transaction catalog also lists transfers but does not distinguish every incoming transfer from an outgoing one. Only entries classified as deposits qualify. Beli reads one page of up to 50 movements per check, then revisits the history to pick up deposits that settle later. A backlog can delay an alert.
 
-Each eligible deposit can trigger one question about setting aside a share. The question omits balances, amounts, receipts and counterparties. Within 30 minutes, reply **`sí`** to calculate your chosen share, supply a percentage such as **`20%`**, or decline with **`no`**. When you have left the share open, an affirmative reply asks which percentage to calculate. The connector rechecks the original settled deposit and returns the exact share in its currency. If the original amount cannot be verified, BELOCITO asks for the exact terms. To request a quote, send the intended amount, currency and destination together. A debit requires separate approval on the authenticated owner page on the Mac and any approval requested by belo.
+Each eligible deposit can trigger one question about setting aside a share. Within 30 minutes, reply **`sí`** to use your chosen share, supply a percentage such as **`20%`**, or decline with **`no`**. Beli rechecks the original settled deposit and calculates the share in the deposit currency. With vault access it can show matching alcancías and ask which one you prefer. Confirm the vault deposit in the belo app.
 
 The preference belongs to the paired phone and its current connector session. Reconnect and opt in again after changing that pairing. Disabling income alerts or asking to forget financial memory removes the preference and recorded deposit matches. SQLite stores only pseudonymous identifiers for matched deposits and turns, plus the timing and preferences used to check the ledger and handle replies.
