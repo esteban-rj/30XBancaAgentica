@@ -30,8 +30,8 @@ def tool_model(name, args):
                 assert set(evidence) == {"display", "status"} and evidence["display"].startswith("[[belo_")
                 assert evidence["status"] == "available"
             return stream(event(evidence.get("display", "Listo.")), event("", "stop"))
-        assert "fictional accounts" in messages[0]["content"]
-        assert "Staging: you are BelocitoSTG" in messages[0]["content"]
+        assert "Account environment: staging" in messages[0]["content"]
+        assert "Keep environment labels out of ordinary chat replies" in messages[0]["content"]
         names = {tool["function"]["name"] for tool in request["tools"]}
         assert name in names, name
         assert "belo_confirm_transfer" not in names

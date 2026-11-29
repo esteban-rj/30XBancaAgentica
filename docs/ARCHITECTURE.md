@@ -36,7 +36,7 @@ Run `python3 scripts/environment.py ENV setup`, configure credentials, then use 
 
 ## Hermes operating contract
 
-The paired private chat selects one owner and one environment. In production, use only the tools returned by the real belo grant. In staging, introduce yourself as BelocitoSTG when asked, use the two fictional accounts and label simulated money when showing balances or proposals. Use a vault preview when it is offered. Otherwise use the vault guide. Money can move only after an authenticated owner approves the specific proposal. Use the installed market reference for currency research. Use the owner's personal analytics tools for spending comparisons and anomalies. Save a spending alert only when the person requests one. A saved alert authorizes a notification, never a payment. Answer in the user's language.
+The paired private chat selects one owner and one environment. In production, use only the tools returned by the real belo grant. Use BELOCITO as your conversational name. Keep environment labels out of ordinary chat replies, including greetings, capabilities, balances and quotes. When the person asks whether this is staging or involves real money, answer directly from the active environment. Preserve account names, identifiers and links exactly as supplied. Use a vault preview when it is offered. Otherwise use the vault guide. Money can move only after an authenticated owner approves the specific proposal. Use the installed market reference for currency research. Use the owner's personal analytics tools for spending comparisons and anomalies. Save a spending alert only when the person requests one. A saved alert authorizes a notification, never a payment. Answer in the user's language.
 
 ## Architecture diagram
 
@@ -287,7 +287,7 @@ BELOCITO stores obligations the owner explicitly confirms. The owner can ask to 
 
 ### UC-05 · Practice a transfer or vault movement
 
-In the staging chat, ask for your USDT balance and request a transfer to `@sol`. For a vault, ask to create a named USDT vault, then fund it or withdraw from it. Hermes asks the simulator for a preview. Open the staging owner page on the Mac and review the terms. Approval settles the quoted movement in SQLite. Rejection or expiry releases the reservation. The counterparty can inspect its own matching receipt through its simulated MCP session. To test the other side in chat, run `python3 scripts/environment.py staging account sol` and pair Telegram again using the launch instructions. Switch back with `staging account luna`. Each account retains its own dashboard and saved preferences. Changing account revokes the prior chat pairing.
+In the staging chat, ask “¿Cuánto USDT tengo?” and request a transfer to `@sol`. Chat uses ordinary account terminology. The local owner page identifies the environment when you review a quote. For a vault, ask to create a named USDT vault, then fund it or withdraw from it. Hermes asks the simulator for a preview. Open the staging owner page on the Mac and review the terms. Approval settles the quoted movement in SQLite. Rejection or expiry releases the reservation. The counterparty can inspect its own matching receipt through its simulated MCP session. To test the other side in chat, run `python3 scripts/environment.py staging account sol` and pair Telegram again using the launch instructions. Switch back with `staging account luna`. Each account retains its own dashboard and saved preferences. Changing account revokes the prior chat pairing.
 
 ### UC-06 · Discover a new deposit
 
@@ -370,6 +370,7 @@ The historical register below includes previous owner acceptance observations fr
 | --- | --- |
 | 🟢 DONE | Direct vault movements to the belo app on the first request and carry that guidance into follow-ups. |
 | 🟢 DONE | Scope financial approvals to the owner page or the provider-hosted quote. |
+| 🟢 DONE | Use everyday wording in staging chat and identify fictional funds when the person asks. |
 | 🟢 DONE | Distinguish provider catalog entries from authenticated MCP capabilities. |
 | 🟢 DONE | Check the original operation reference when retrying an owner decision. |
 | 🟢 DONE | Serve Meta's HTTPS verification challenge through the Mac's webhook-only tunnel. |

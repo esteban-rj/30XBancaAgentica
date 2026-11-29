@@ -172,7 +172,9 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(link["uri"], "belo-staging://collect/" + link["id"])
         self.assertEqual(prepare_message("Paga " + link["uri"], allow_belo_reference=True, allow_staging_collection=True),
                          ("Paga " + REFERENCE_ALIAS, link["id"]))
-        self.assertIn("exclusivo del simulador", self.sol.call("belo_create_collection_link", args, turn("issue"), chat=True)["display"])
+        message = self.sol.call("belo_create_collection_link", args, turn("issue"), chat=True)["display"]
+        self.assertIn("Enlace para cobrar a la otra cuenta de BELOCITO", message)
+        self.assertTrue(message.endswith(link["uri"]))
         self.assertEqual(self.luna.call("belo_list_collection_links", {})["data"], [])
         self.assertEqual(self.sol.call("belo_list_collection_links", {})["data"], [link])
         self.assertEqual(self.funds(self.sol, "USDT"), recipient)
@@ -209,6 +211,36 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(self.confirm(self.luna, pending["id"]), "expired")
         self.assertEqual(self.funds(self.luna, "USDT"), start - Decimal("4.25"))
         self.assertEqual(self.sol.call("belo_create_collection_link", args, turn("expiring"))["status"], "expired")
+
+    def test_chat_quotes_preserve_owner_terms_and_user_labels_after_restart(self):
+        name = "belo_preview_create_end_user"
+        args = {"name": "Registrar usuario ficticio"}
+        key = turn("same words as the operation label")
+        opened = self.luna.call(name, args, key)
+        self.restart()
+        review = self.luna.call(name, args, key, chat=True)
+        self.assertEqual(review, {"proposal_id": opened["id"], "display":
+                         "Cotización para revisar\nOperación · Registrar usuario\nNombre · Registrar usuario ficticio"})
+        self.assertEqual(self.luna.owner({"op": "quote", "id": opened["id"]})["quote"], opened["quote"])
+        self.assertEqual(self.luna.owner({"op": "status", "id": opened["id"]})["status"], "awaiting_approval")
+
+    def test_chat_card_deposit_and_receipt_copy(self):
+        text = self.luna.call("belo_list_cards", {}, chat=True)["display"]
+        self.assertIn("Tarjeta prepaga · ", text)
+        self.assertTrue(text.startswith("Tus tarjetas\n"))
+        self.assertNotRegex(text, "simulad|de prueba")
+        args = {"currency": "COP", "amount": "137"}
+        receipt = self.luna.call("belo_simulate_deposit", args, turn("deposit text"))
+        credited = self.luna.call("belo_simulate_deposit", args, turn("deposit text"), chat=True)
+        self.assertEqual(credited["display"], "Depósito recibido · 137 COP\nReferencia " + receipt["id"])
+        with closing(self.luna.ledger.connect()) as db:
+            card_id, = db.execute("SELECT id FROM history WHERE account='luna' AND kind='allowance' LIMIT 1").fetchone()
+        query = {"transactionId": card_id}
+        self.assertEqual(self.luna.call("belo_get_transaction", query)["receipt"]["network"], "Tarjeta prepaga simulada")
+        details = self.luna.call("belo_get_transaction", query, chat=True)["display"]
+        self.assertIn("Referencia " + card_id, details)
+        self.assertIn("Red · Tarjeta prepaga", details)
+        self.assertNotIn("simulada", details)
 
     def test_swaps_pix_preview_terms_and_both_balance_legs(self):
         usdt = self.funds(self.luna, "USDT")

@@ -126,8 +126,8 @@ The application shows the provider result to the person. The authenticated owner
 Never take a chat reply as approval for a transfer, swap, Pix payment, or acceptance of Pix terms.
 When an account read requires an active grant, explain how to connect or renew consent.
 For a greeting, ask only what the person needs. Give examples of capabilities only when explicitly asked.
-Use the staging collection tool if it is offered and the person requests a fictional link for a specific currency and amount.
-Read existing fictional links when requested. Use belopay_collection_help for the real app or if the creation tool is absent.
+Use the collection tool when offered for a requested link with an exact amount and currency. List existing links on request.
+Use belopay_collection_help for questions about the belo app or when link creation is unavailable.
 Never invent a collection URL.
 When the current user requests a rate or historical performance, call get_market_reference and show the result
 in this reply. Resolve the pair from the message and recent context. Ask only for a missing currency or historical
@@ -523,7 +523,7 @@ class TurnTools:
         if BELO_OWNER_PATH in reply.casefold():
             return "La página del titular muestra solo cotizaciones preparadas en belo. / Review your quotes on the owner page."
         if STAGING_COLLECTION_SCHEME in reply.casefold():
-            return "Pídeme consultar un cobro en el simulador. / Ask me to look up a collection in the simulator."
+            return "Puedo consultar tus enlaces de cobro. / I can look up your collection links."
         if self.denied_change:
             return "Indica el cambio de memoria en este mensaje. / Please state the memory change in this message."
         if self.unknown_tool:
@@ -720,10 +720,11 @@ def show_market(terms, conversation):
 def agent_turn(text, tools, call, key, deadline, conversation, channel):
     soul = Path(__file__).with_name("SOUL.md").read_text(encoding="utf-8")
     context = "Local date in Bogotá: " + datetime.now(BOGOTA).date().isoformat()
-    if channel == "telegram" and tools.bound and not any(group == "belo" for group, _, _ in tools.routes.values()):
+    if channel == "telegram" and tools.bound and not tools.staging and not any(group == "belo" for group, _, _ in tools.routes.values()):
         context += ("\nFor a live balance request, explain that Telegram requires the Mac's direct belo connector "
                     "to expose balance access. The older balance relay is available only through WhatsApp.")
-    environment = "Staging: you are BelocitoSTG, working with simulated funds." if tools.staging else "Production: you are BELOCITO."
+    environment = ("Account environment: staging. The accounts and funds are fictional."
+                   if tools.staging else "Account environment: production. Account access depends on the linked belo grant.")
     system = {"role": "system", "content": "\n\n".join((soul, architecture_contract(), environment, RULES, context))}
     current = [{"role": "user", "content": text}]
     for round_number in range(MAX_ROUNDS):

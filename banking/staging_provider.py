@@ -22,6 +22,8 @@ from .staging_ledger import ACCOUNTS, FIXTURE_CARD, NETWORKS, TURN, StagingLedge
 MAX_RPC_BYTES = 32768
 ANALYTIC_CATEGORIES = frozenset(("housing", "utilities", "food", "transport", "leisure", "shopping", "salary",
                                  "freelance", "deposit", "transfer", "withdrawal", "pix_payout", "swap", "vault", "payment", "other"))
+CHAT_QUOTE_LABELS = {"Titular simulado": "Titular", "Cobro simulado": "Cobro", "Tipo de cambio simulado": "Tipo de cambio",
+                     "Tarjeta simulada": "Tarjeta"}
 
 
 def contact(account):
@@ -118,16 +120,33 @@ def read_tool(ledger, db, account, name, args):
 
 def display(name, result):
     if name in CAPABILITIES:
+        if (name == "belo_get_transaction" and result.get("fundingSource") == FIXTURE_CARD
+                and result.get("receipt", {}).get("network") == "Tarjeta prepaga simulada"):
+            result = {**result, "receipt": {**result["receipt"], "network": "Tarjeta prepaga"}}
         return render_read(name, result)
     if name == "belo_list_payments":
         return render_read("belo_list_transactions", result)
     if name == "belo_list_collection_links":
-        return bounded_summary("Cobros del simulador", [collection_line(row) for row in result["data"]])
+        return bounded_summary("Tus enlaces de cobro", [collection_line(row) for row in result["data"]])
     if name == "belo_list_cards":
-        return bounded_summary("Tarjetas simuladas", [
-            f"{row['name']} · {row['status']}" + (f" · {row['balance']} {row['currency']}" if "balance" in row else "")
-            for row in result["data"]])
-    return bounded_summary("Usuarios ficticios registrados", [row["name"] for row in result["data"]])
+        cards = []
+        for row in result["data"]:
+            if "balance" in row:
+                cards.append(f"Tarjeta prepaga · {row['balance']} {row['currency']}")
+            else:
+                status = {"active": "activa", "frozen": "congelada"}.get(row["status"], row["status"])
+                cards.append(f"{row['name']} · {status}")
+        return bounded_summary("Tus tarjetas", cards)
+    return bounded_summary("Usuarios registrados", [row["name"] for row in result["data"]])
+
+
+def quote_display(quote):
+    lines = ["Cotización para revisar"]
+    for label, value in quote["details"]:
+        if label == "Operación" and value == "Registrar usuario ficticio":
+            value = "Registrar usuario"
+        lines.append(f"{CHAT_QUOTE_LABELS.get(label, label)} · {value}")
+    return "\n".join(lines)
 
 
 def history_window(message, required):
@@ -164,17 +183,16 @@ class StagingProvider:
                 if name == "belo_create_collection_link":
                     link = db.execute("SELECT * FROM collection_links WHERE merchant=? AND id=?", (self.account, row["id"])).fetchone()
                     item = collection_data(link, self.ledger.clock())
-                    return {"display": "Enlace de cobro exclusivo del simulador\n" + collection_line(item)} if chat else item
+                    return {"display": "Enlace para cobrar a la otra cuenta de BELOCITO\n" + collection_line(item)} if chat else item
                 if name == "belo_simulate_deposit":
-                    msg = f"Depósito simulado · {args['amount']} {asset(args['currency'])}\nReferencia {row['id']}"
+                    msg = f"Depósito recibido · {args['amount']} {asset(args['currency'])}\nReferencia {row['id']}"
                     return {"display": msg} if chat else transaction(db, self.account, row["id"])
                 quote = json.loads(row["quote"])
                 if not chat:
                     return {"id": row["id"], "status": row["state"], "quote": quote}
                 if row["state"] != "awaiting_approval":
                     raise ValueError("This synthetic quote has already been reviewed or expired.")
-                details = "\n".join(label + " · " + value for label, value in quote["details"])
-                return {"display": "Cotización simulada\n" + details, "proposal_id": row["id"]}
+                return {"display": quote_display(quote), "proposal_id": row["id"]}
             result = read_tool(self.ledger, db, self.account, name, args)
             if chat and name != "belo_get_balances":
                 return {"display": display(name, result)}

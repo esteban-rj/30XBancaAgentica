@@ -78,13 +78,15 @@ class StagingChatLinksTests(unittest.TestCase):
 
     def test_app_generated_collection_links_survive_gateway_without_model_disclosure(self):
         self.use_tool = ("belo_create_collection_link", {"amount": "19", "currency": "USDT"})
-        created = self.send("Crea un cobro simulado de 19 USDT")
+        created = self.send("Crea un cobro de 19 USDT")
         expected = self.luna.call("belo_list_collection_links", {})["data"][0]["uri"]
+        self.assertIn("Enlace para cobrar a la otra cuenta de BELOCITO", created)
         self.assertTrue(created.endswith(expected))
         self.assertNotIn(expected, json.dumps(self.model_turns))
         second = self.luna.call("belo_create_collection_link", {"amount": "5", "currency": "USDT"}, "e" * 64)["uri"]
         self.use_tool = ("belo_list_collection_links", {})
-        listed = self.send("Consulta mis cobros simulados")
+        listed = self.send("Consulta mis cobros")
+        self.assertTrue(listed.startswith("Tus enlaces de cobro\n"))
         self.assertIn(expected, listed)
         self.assertIn(second, listed)
         self.assertNotIn(second, json.dumps(self.model_turns))
@@ -93,7 +95,8 @@ class StagingChatLinksTests(unittest.TestCase):
         link = self.sol.call("belo_create_collection_link", {"amount": "7", "currency": "USDT"}, "f" * 64)
         self.use_tool = ("belo_preview_pay_collection_link", {"transactionId": REFERENCE_ALIAS})
         quote = self.send(f"Pay this link «{link['uri']}»")
-        self.assertIn("Cotización simulada", quote)
+        self.assertTrue(quote.startswith("Cotización para revisar\n"))
+        self.assertIn("Cobro · " + link["id"], quote)
         self.assertRegex(quote.splitlines()[-1], r"^http://127\.0\.0\.1:18080/belo/approve/[a-f0-9-]{36}$")
         round_trip = json.dumps(self.model_turns)
         self.assertIn(REFERENCE_ALIAS, round_trip)
