@@ -14,7 +14,7 @@ Authorize belo on the Mac and keep the connector running while you use BELOCITO.
 3. When prompted in Terminal, enter your own paired WhatsApp number with its country code. Spaces, parentheses, hyphens and a leading plus sign are accepted. Open the consent URL from Terminal in a browser on this same Mac. Sign in to the intended belo account and review the requested scopes. After you approve, the browser returns to `http://127.0.0.1:8765/callback`. Leave Terminal running after authorization.
 4. In the private WhatsApp chat with the test sender, send the full **`conecta belo …`** text printed in Terminal. The part after `belo` is a pairing digest specific to this phone number and connector run. Wait for **“Conector de belo vinculado”**. Keep provider tokens, sign-in codes and callback URLs out of chat.
 
-After sign-in, Terminal lists the scopes returned by belo and the number of tools exposed to BELOCITO. The connector checks the authenticated MCP catalog and opens a Unix socket for the current pairing. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema. For a balance-only session, run the same command without `--expanded`.
+After sign-in, Terminal lists the scopes returned by belo, the requested scopes absent from the grant and the number of tools available to BELOCITO. The connector checks the authenticated MCP catalog and opens a Unix socket for the current pairing. The event MCP publishes `belo_get_balances` and returns the available amount for each currency. The connector also recognizes `account.balances` when a provider advertises that name with a compatible schema. For a balance-only session, run the same command without `--expanded`.
 
 ## Check the balance
 
@@ -24,6 +24,8 @@ After sign-in, Terminal lists the scopes returned by belo and the number of tool
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 
 ## Expanded belo permissions
+
+The expanded connector requests all 17 published scopes. The default balance session requests only `account:read`. Each chat tool requires a matching scope on the current grant and a compatible operation in the authenticated MCP catalog. [belo protected resource metadata](https://b2b.belo.app/.well-known/oauth-protected-resource)
 
 | Scope | What BELOCITO can do |
 | --- | --- |
@@ -37,6 +39,10 @@ For a single asset, send **“¿Todavía tengo USDC disponible?”** or record *
 | `transfers:initiate` | Prepare a transfer quote for owner approval. |
 | `transfers:read` | Check supported networks, limits and fees for an asset. |
 | `vaults:read` | List vaults and read their details. |
+| `vaults:write` | Requested for savings vault management. Deposits and withdrawals in chat are pending a verified provider operation with owner approval. |
+| `cards:read`, `cards:write` | Requested for cards. Chat support is pending. |
+| `payments:read`, `payments:write` | Requested for payments. Chat support for this permission family is pending. |
+| `end-users:read`, `end-users:write` | Requested for end-user management. The personal chat has no end-user management tools. |
 
 For a read-only check, try **“¿Qué redes admite belo para transferir USDT?”**. If a tool is absent from belo's authenticated catalog or needs an ungranted scope, the connector leaves it unavailable.
 

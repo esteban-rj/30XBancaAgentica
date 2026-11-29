@@ -110,7 +110,12 @@ class LocalBeloLinkTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             stream = io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + REPORT + receipt)
             self.assertEqual(verified_grant(stream, browser, expanded=True), (NEW_GRANT, ("account:read", "transfers:read"), 2))
-            for invalid_report in (b"", REPORT.replace(b"transfers:read", b"accounts:admin")):
+            full_report = REPORT.replace(b"account:read, transfers:read", ", ".join(EXPANDED_SCOPES).encode())
+            full = io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + full_report + receipt)
+            self.assertEqual(verified_grant(full, browser, expanded=True), (NEW_GRANT, EXPANDED_SCOPES, 2))
+            for invalid_report in (b"", REPORT.replace(b"transfers:read", b"accounts:admin"),
+                                   REPORT.replace(b"transfers:read", b"account:read"),
+                                   REPORT.replace(b"account:read", b"vaults:write")):
                 with self.assertRaises(ValueError):
                     verified_grant(io.BytesIO(EXPANDED_AUTHORIZATION + b"\n" + invalid_report + receipt), browser, expanded=True)
 
@@ -128,5 +133,9 @@ class LocalBeloLinkTests(unittest.TestCase):
         browser.assert_called_once_with(EXPANDED_AUTHORIZATION.decode())
         self.assertEqual(docker_run.call_args.args[0][-3:], ["connector", "--register", "--expanded"])
         self.assertIn("Granted belo permissions: account:read, transfers:read. Verified tools available: 2.", printed.getvalue())
+        missing = next(line for line in printed.getvalue().splitlines() if line.startswith("Requested permissions not granted"))
+        self.assertIn("vaults:write", missing)
+        self.assertIn("end-users:write", missing)
+        self.assertNotIn("transfers:read", missing)
         self.assertIn("/start " + invitation, printed.getvalue())
         self.assertNotIn(NEW_GRANT, printed.getvalue())
