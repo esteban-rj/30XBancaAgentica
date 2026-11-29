@@ -1,4 +1,4 @@
-<img src="banking/static/belocito-logo.png" alt="BELOCITO, a violet robot with a mint smile" width="120" height="120">
+<img src="banking/static/belocito-3d.webp" alt="BELOCITO, a 3D violet robot with a mint smile" width="120" height="120">
 
 # BELOCITO
 

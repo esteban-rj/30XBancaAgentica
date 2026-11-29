@@ -1,6 +1,6 @@
 # Meet Belocito
 
-<img src="../banking/static/belocito-logo.png" alt="BELOCITO" width="112" height="112">
+<img src="../banking/static/belocito-3d.webp" alt="BELOCITO’s 3D logo" width="112" height="112">
 
 Belocito puts your belo account a message away. Ask for a balance, keep track of bills and find a little more room to save. Write or send a voice note on WhatsApp or Telegram.
 

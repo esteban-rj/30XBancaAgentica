@@ -325,7 +325,7 @@ Open the [staging dashboard](http://127.0.0.1:18080) on the Mac and enter `STAGI
 
 The **Your currencies against USD** card in Overview shows changes during the trailing calendar month. It displays the actual observation dates and marks currencies with insufficient observations. The date selector for spending reports applies to account activity. [Dashboard rates](market-data.md#your-currencies-against-usd)
 
-The dashboard uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. The README, dashboard and approval page share BELOCITO’s original robot logo. The currency card and Telegram animation use a three-dimensional render of the same logo. Both web pages also serve a 32-pixel version for browser tabs. Charts and transaction tables use tabular numbers.
+The dashboard uses [belo Colombia](https://www.belo.app/co) as its visual reference for color, typography and controls. The README, dashboard, approval page and browser tabs use the same 3D Belocito logo. Telegram shows its animated version. Charts and transaction tables use tabular numbers.
 
 The language selector is available before and after sign-in. The dashboard and quote review use the browser’s language preference until the owner chooses Spanish or English. The browser remembers the choice on the local site. View labels, dates and filters follow the selected language. Account names, currency codes and quoted terms keep their original values.
 
