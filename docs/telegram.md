@@ -38,6 +38,22 @@ For transfers, swaps or Pix, open the quote review link in a browser on the Mac 
 
 Telegram stores bot conversations as cloud chats. Messages such as balance replies can remain in the Telegram chat history. [Telegram privacy policy](https://telegram.org/privacy#3-3-1-cloud-chats)
 
+## Authorize belo from the Mac when WhatsApp delivery is unavailable
+
+With the owner's Telegram chat already paired, run this command from the project directory in Mac Terminal. Use the Docker context running BELOCITO and make sure the current Telegram service is running. If an older connector occupies port 8765, finish any open quote reviews and stop that connector in its own Terminal before continuing.
+
+```sh
+python3 -m scripts.connect_telegram_belo
+```
+
+The default requests `account:read` for balances. To request the same expanded permissions supported in WhatsApp, add `--expanded`.
+
+```sh
+python3 -m scripts.connect_telegram_belo --expanded
+```
+
+Sign in to the intended belo account in the browser on the Mac and review the permissions during consent. The connector reuses the saved public client ID or registers a public loopback client when needed. After belo verifies the grant, Terminal shows the granted permissions, the number of available tools, and a new ten-minute invitation. Send it to the same private Telegram bot chat and leave Terminal open while you use the connector. The active grant and the provider catalog determine which operations the bot can offer. Review and approve transfer, swap, and Pix quotes on the authenticated owner page on the Mac. [Expanded capabilities and approvals](belo-local.md#expanded-belo-permissions)
+
 ## Receive deposit notices
 
 With the expanded belo grant active, send **“activa avisos de ingresos”** in the paired Telegram chat to receive deposit notices there. Add **“al 20%”** to choose the share BELOCITO offers to calculate. The most recent opt-in selects the chat that receives notices. The Mac and connector must stay online for deposit checks. Telegram can receive the opted-in notices beyond the WhatsApp service window.

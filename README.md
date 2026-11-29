@@ -8,9 +8,9 @@
 | --- | --- |
 | 🟢 DONE | The Mac pairs WhatsApp, interprets text and voice with Hermes, and delivers live belo balances. Spending requires an authenticated owner decision on a provider quote. |
 | 🟢 DONE | Synthetic Telegram checks cover private pairing, text, voice, chat isolation and opted-in deposit notices. |
-| 🟢 DONE | The Mac pairs the live Telegram bot and returns text replies to typed messages and voice notes in the owner's private chat. |
+| 🟢 DONE | The paired Telegram bot answers text and voice requests and delivers balances from the live belo connector in the owner's private chat. |
 | 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
-| 🟠 PENDING | Verify a live belo balance and an opted-in settled-deposit notice in the paired Telegram chat. |
+| 🟠 PENDING | Compare the Telegram balance with the owner's belo app and verify an opted-in notice for a settled deposit. |
 
 ## Run BELOCITO on your Mac
 
@@ -142,7 +142,7 @@ Pair your Telegram account from Mac Terminal and complete the invitation in the 
 
 ### Use the expanded belo grant
 
-Run the local connector with `--expanded` to request the ten supported scopes. Depending on the grant and live MCP catalog, the paired phone can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and indicative prices, and transfer networks. Ask for a transfer, swap or Pix quote with complete terms. The connector checks the provider's quote and shows the result with a loopback review link. [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
+On the Mac, run `python3 -m scripts.connect_telegram_belo --expanded` for an already paired Telegram chat. The WhatsApp connector also accepts `--expanded`. Both request the ten supported scopes. Depending on the grant and live MCP catalog, either paired chat can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and prices, and transfer networks. To request a transfer, swap or Pix quote, specify its terms. The owner reviews the resulting quote on the Mac before any debit. [Telegram setup](docs/telegram.md) · [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
 
 ```mermaid
 sequenceDiagram
