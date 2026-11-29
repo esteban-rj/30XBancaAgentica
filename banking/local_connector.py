@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .balance_data import pairing_digest
 from .belo import AuthorizationRejected, DiscoveryError, UnsupportedBalanceTool, read_balances, verify_balance_tool
-from .belo_oauth import EXPANDED_SCOPES, SCOPE, authorize_local, register_client
+from .belo_oauth import EXPANDED_SCOPES, SCOPE, authorize_local, missing_permissions_report, register_client
 from .hermes_mcp import grant_broker
 
 
@@ -163,7 +163,7 @@ def main(argv=None):
     options.add_argument("--client-id", help="Use an existing public client registered for this Mac's callback.")
     options.add_argument("--register", action="store_true", help="Register a public loopback client if none was saved.")
     parser.add_argument("--sender", help="WhatsApp sender ID, including country code, digits only.")
-    parser.add_argument("--expanded", action="store_true", help="Request all ten verified belo permissions.")
+    parser.add_argument("--expanded", action="store_true", help="Request all published belo MCP permissions.")
     args = parser.parse_args(argv)
     mode = os.environ.get("BELO_CONNECTOR_MODE", "local")
     if mode not in ("local", "compose"):
@@ -203,6 +203,7 @@ def main(argv=None):
         with session as bridge:
             if args.expanded:
                 print("Granted permissions: " + ", ".join(sorted(bridge.scopes)), flush=True)
+                print(missing_permissions_report(bridge.scopes), flush=True)
                 print(f"Exposed {len(bridge.available) + 1} read and proposal tools to BELOCITO.", flush=True)
             print("From your paired WhatsApp number, send this text to the agent:", flush=True)
             print("conecta belo " + pairing, flush=True)

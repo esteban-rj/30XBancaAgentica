@@ -20,8 +20,14 @@ RESOURCE = "https://b2b.belo.app"
 SCOPE = "account:read"
 EXPANDED_SCOPES = (
     SCOPE,
+    "cards:read",
+    "cards:write",
     "contacts:read",
     "deposits:read",
+    "end-users:read",
+    "end-users:write",
+    "payments:read",
+    "payments:write",
     "pix:read",
     "pix:write",
     "swaps:execute",
@@ -29,7 +35,13 @@ EXPANDED_SCOPES = (
     "transfers:initiate",
     "transfers:read",
     "vaults:read",
+    "vaults:write",
 )
+
+
+def missing_permissions_report(granted):
+    missing = [scope for scope in EXPANDED_SCOPES if scope not in granted]
+    return "Requested permissions not granted by belo: " + (", ".join(missing) if missing else "none") + "."
 
 
 def requested_scopes(scopes, redirect_uri):

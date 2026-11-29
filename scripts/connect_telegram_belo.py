@@ -9,7 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from banking.belo_oauth import EXPANDED_SCOPES, ISSUER, RESOURCE, SCOPE
+from banking.belo_oauth import EXPANDED_SCOPES, ISSUER, RESOURCE, SCOPE, missing_permissions_report
 from banking.local_connector import CALLBACK, CLIENT_ID, sender_number
 from gateway.local_belo_link import HEX_DIGEST
 
@@ -17,7 +17,7 @@ from gateway.local_belo_link import HEX_DIGEST
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPT = re.compile(rb"conecta belo ([0-9a-f]{64})")
 INVITE = re.compile(r"[A-Za-z0-9_-]{32}")
-PERMISSIONS = re.compile(rb"Granted permissions: ([a-z:, ]{1,512})")
+PERMISSIONS = re.compile(rb"Granted permissions: ([a-z:, -]{1,512})")
 TOOLS = re.compile(rb"Exposed ([1-9][0-9]{0,2}) read and proposal tools to BELOCITO\.")
 
 
@@ -122,6 +122,8 @@ def connect(open_browser=webbrowser.open, *, expanded=False):
         if not isinstance(code, str) or not INVITE.fullmatch(code):
             raise ValueError("The local Telegram service did not return a valid invitation.")
         print(f"Granted belo permissions: {', '.join(granted)}. Verified tools available: {tools}.", flush=True)
+        if expanded:
+            print(missing_permissions_report(granted), flush=True)
         print("belo access linked. Send the new invitation in the same private Telegram chat within 10 minutes.",
               flush=True)
         print("/start " + code, flush=True)
@@ -143,7 +145,7 @@ def connect(open_browser=webbrowser.open, *, expanded=False):
 
 def main():
     parser = argparse.ArgumentParser(description="Authorize belo access for the paired Telegram owner on this Mac.")
-    parser.add_argument("--expanded", action="store_true", help="Request the ten supported permissions through belo consent.")
+    parser.add_argument("--expanded", action="store_true", help="Request all published belo MCP permissions.")
     args = parser.parse_args()
     try:
         return connect(expanded=args.expanded)

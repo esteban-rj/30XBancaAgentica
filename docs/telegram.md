@@ -46,13 +46,13 @@ With the owner's Telegram chat already paired, run this command from the project
 python3 -m scripts.connect_telegram_belo
 ```
 
-The default requests `account:read` for balances. To request the same expanded permissions supported in WhatsApp, add `--expanded`.
+The default requests `account:read` for balances. To request the same 17 published permissions as the expanded WhatsApp connector, add `--expanded`.
 
 ```sh
 python3 -m scripts.connect_telegram_belo --expanded
 ```
 
-Sign in to the intended belo account in the browser on the Mac and review the permissions during consent. The connector reuses the saved public client ID or registers a public loopback client when needed. After belo verifies the grant, Terminal shows the granted permissions, the number of available tools, and a new ten-minute invitation. Send it to the same private Telegram bot chat and leave Terminal open while you use the connector. The active grant and the provider catalog determine which operations the bot can offer. Review and approve transfer, swap, and Pix quotes on the authenticated owner page on the Mac. [Expanded capabilities and approvals](belo-local.md#expanded-belo-permissions)
+Sign in to the intended belo account in the browser on the Mac and review the permissions during consent. The connector reuses the saved public client ID or registers a public loopback client when needed. After belo verifies the grant, Terminal shows the granted permissions, any permissions belo withheld, the number of compatible chat tools, and a new ten-minute invitation. Send it to the same private Telegram bot chat and leave Terminal open while you use the connector. The active grant and the provider catalog determine which operations the bot can offer. Review and approve transfer, swap, and Pix quotes on the authenticated owner page on the Mac. [Expanded capabilities and approvals](belo-local.md#expanded-belo-permissions)
 
 ## Receive deposit notices
 

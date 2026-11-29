@@ -9,7 +9,8 @@
 | 🟢 DONE | The Mac pairs WhatsApp, interprets text and voice with Hermes, and delivers live belo balances. Spending requires an authenticated owner decision on a provider quote. |
 | 🟢 DONE | Synthetic Telegram checks cover private pairing, text, voice, chat isolation and opted-in deposit notices. |
 | 🟢 DONE | The paired Telegram bot answers text and voice requests and delivers balances from the live belo connector in the owner's private chat. |
-| 🟢 DONE | Telegram discovers the ten granted belo scopes and fourteen chat tools, including transfer, swap and Pix quotes for owner review. |
+| 🟢 DONE | Expanded authorization requests all 17 scopes published by belo. The connector reports the scopes granted to the account and the number of compatible chat tools. |
+| 🟠 PENDING | Make deposits into and withdrawals from savings vaults available in chat once belo grants write access and exposes a compatible operation for owner approval. |
 | 🟠 PENDING | Verify the Meta app-level default callback on the Mac. |
 | 🟠 PENDING | Compare the Telegram balance with the owner's belo app and verify an opted-in notice for a settled deposit. |
 
@@ -49,7 +50,7 @@ flowchart TB
     tg <-->|"Outbound long polling and replies"| tgapi
     owner -->|"Loopback owner sign-in"| pay
     owner -->|"Loopback OAuth callback"| con
-    con <-->|"OAuth with PKCE and authenticated MCP calls"| belo["belo OAuth and MCP"]
+    con <-->|"PKCE consent, granted scopes and MCP tool discovery"| belo["belo OAuth and MCP"]
     gw -.->|"Optional voice transcription"| openai["OpenAI Transcriptions API"]
     tg -.->|"Optional voice transcription"| openai
     hermes <-->|"Interpret the message, select a tool and choose assets"| model["OpenAI · GPT-6.1 Terra"]
@@ -145,7 +146,7 @@ Pair your Telegram account from Mac Terminal and complete the invitation in the 
 
 BELOCITO can list and inspect savings vaults when the grant includes vault reads. For deposits into a vault or withdrawals from one, the chat directs the owner to the vault in the belo app. Voice and text share the same recent context within the paired chat. Hermes keeps the vault topic and the guidance in memory for follow-ups and excludes the vault name and amount from that summary. [Managing savings vaults in belo](https://help.belo.app/es/articles/15588575-mis-alcancias)
 
-On the Mac, run `python3 -m scripts.connect_telegram_belo --expanded` for an already paired Telegram chat. The WhatsApp connector also accepts `--expanded`. Both request the ten supported scopes. Depending on the grant and live MCP catalog, either paired chat can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and prices, and transfer networks. To request a transfer, swap or Pix quote, specify its terms. The owner reviews the resulting quote on the Mac before any debit. [Telegram setup](docs/telegram.md) · [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
+On the Mac, run `python3 -m scripts.connect_telegram_belo --expanded` for an already paired Telegram chat. The WhatsApp connector also accepts `--expanded`. Both request the 17 scopes in belo’s published catalog. Terminal shows the granted scopes, any missing scopes and the number of tools available in chat. Depending on the grant and live MCP catalog, either paired chat can ask about balances, deposit addresses, transaction history and status, contacts, vaults, Pix recipient details and prices, and transfer networks. To request a transfer, swap or Pix quote, specify its terms. The owner reviews the resulting quote on the Mac before any debit. [Telegram setup](docs/telegram.md) · [Permissions and approval steps](docs/belo-local.md#expanded-belo-permissions)
 
 ```mermaid
 sequenceDiagram
@@ -154,6 +155,8 @@ sequenceDiagram
     participant C as Local connector
     participant B as belo MCP
     participant O as Mac owner UI
+    C->>B: Request expanded consent on Mac loopback
+    B-->>C: Granted scopes and authenticated tool catalog
     W->>H: Request a quote by text or voice
     H->>C: Validate and request a preview
     C->>B: Preview the exact operation
@@ -285,6 +288,7 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | IT-41 | Compare a balance returned in the paired Telegram chat with the same account in belo using the live connector | 🟠 PENDING |
 | IT-42 | Authorize the expanded connector for the paired Telegram owner on the Mac and discover the granted read and proposal tools | 🟢 DONE |
 | IT-43 | Follow a vault movement request by voice with a text acknowledgement in the same chat, preserving the topic and keeping the amount private | 🟢 DONE |
+| IT-44 | Request the 17 published scopes, accept partial grants, report missing scopes and count compatible chat tools | 🟢 DONE |
 
 ## Fixes
 
