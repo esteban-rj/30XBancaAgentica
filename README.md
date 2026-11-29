@@ -301,5 +301,6 @@ After rotating Meta credentials, run `docker compose exec -T gateway python -m g
 | 🟢 DONE | Show an obligation draft and recognize ordinary confirmations and refusals by text or voice. |
 | 🟢 DONE | Expose authorized belo reads and previews while routing all live debit confirmations through the local owner approval page. |
 | 🟢 DONE | Verify private pairing and live text delivery through the optional Telegram gateway for typed requests and voice notes. |
+| 🟠 PENDING | Restore live transfer-network and deposit-address lookups for USDT through the expanded connector. |
 
 Use the [README skill](.agents/skills/update-readme-for-pr/SKILL.md) when a PR changes the harness. Use the [payment flow skill](.agents/skills/review-payment-flow/SKILL.md) for changes to identity, reservations or settlement.
