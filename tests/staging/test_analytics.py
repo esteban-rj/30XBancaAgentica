@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import Mock, patch
@@ -277,7 +278,18 @@ class AnalyticsTests(unittest.TestCase):
             for invalid in ({"language": "xx"}, {"language": "es", "details": "true"}, {"language": "es", "currency": "usdc"}):
                 with self.assertRaises(ValueError):
                     memory.call("weekly_spending", invalid)
-            snapshot.assert_called_once_with(self.path, PROFILE, BINDING)
+            snapshot.assert_called_once_with(self.path, PROFILE, BINDING, include_expenses=False)
+
+        scoped = analytics.weekly_spending_snapshot(self.path, PROFILE, BINDING, now=now, include_expenses=True)
+        with patch.object(analytics, "weekly_spending_snapshot", return_value=scoped) as snapshot, patch(
+            "gateway.spending_usd.historical_rates", return_value={"COP": {"2026-11-24": Decimal("4")}},
+        ):
+            converted = self.memory().call("weekly_spending", {"language": "es"})
+            self.assertEqual(converted["usd"]["monthly"], [
+                {"currency": "USD", "current": "85.00", "previous": "100.00", "change_percent": "-15.00"},
+            ])
+            self.assertNotIn("current_expenses", converted)
+            snapshot.assert_called_once_with(self.path, PROFILE, BINDING, include_expenses=True)
 
     def test_conflicting_provider_id_never_replaces_an_imported_amount(self):
         for day in (1, 2):

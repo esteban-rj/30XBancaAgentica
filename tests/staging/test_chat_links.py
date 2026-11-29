@@ -99,13 +99,13 @@ class StagingChatLinksTests(unittest.TestCase):
             return written
 
         for language, monthly, unusual, categories, shopping in (
-            ("es", "Muéstrame mis gastos del mes pasado. Dame el desglose por categoría.", "¿Qué gastos inusuales tuve este mes?",
+            ("es", "Muéstrame mis gastos del mes pasado. Dame el desglose en USDT por categoría.", "¿Qué gastos inusuales tuve este mes?",
              ("Alimentación", "Vivienda", "Ocio", "Compras", "Transporte", "Servicios públicos"), "Compras"),
-            ("en", "Show my spending last month. Give me the breakdown by category.", "Which expenses were unusual this month?",
+            ("en", "Show my spending last month. Give me the USDT breakdown by category.", "Which expenses were unusual this month?",
              ("Food & groceries", "Housing", "Leisure", "Shopping", "Transport", "Utilities"), "Shopping"),
         ):
             with self.subTest(language=language):
-                self.use_tool = ("monthly_spending", {"language": language, "month": last_month})
+                self.use_tool = ("monthly_spending", {"language": language, "month": last_month, "currency": "USDT"})
                 report = ask_by_text_and_voice(monthly)
                 for category in categories:
                     self.assertRegex(report, rf"(?m)^{category} · [\d.,]+ USDT$")
@@ -117,6 +117,55 @@ class StagingChatLinksTests(unittest.TestCase):
                 self.assertNotIn(" · shopping · ", report)
                 self.assertNotIn("1500 USDT", json.dumps(self.model_turns))
                 self.assertNotIn(f"{expected_amount} USDT", json.dumps(self.model_turns))
+
+    def test_monthly_spending_defaults_to_usd_and_preserves_explicit_currency(self):
+        with self.ledger.transaction() as state:
+            profile = state.binding["agent_profile"]
+        binding = binding_for("luna")
+        path = analytics.database_path()
+        self.assertTrue(analytics.sync_history(path, profile, binding, page_budget=40))
+        last_month = analytics.month_start(datetime.now(timezone.utc), -1).strftime("%Y-%m")
+        source = analytics.dashboard_snapshot(path, profile, binding, month=last_month)["monthly"]
+        amounts = {row["currency"]: Decimal(row["current"]) for row in source if Decimal(row["current"])}
+        self.assertEqual(amounts.keys(), {"COP", "USDT"})
+        expected = amounts["COP"] / Decimal("4000") + amounts["USDT"] * Decimal("0.98")
+        total = format(expected, ",.2f").translate(str.maketrans(".,", ",."))
+        args = {"language": "es", "month": last_month}
+
+        def rates(days):
+            return {code: {day: Decimal("4000") if code == "COP" else Decimal("0.98") for day in dates}
+                    for code, dates in days.items()}
+
+        with patch("gateway.spending_usd.historical_rates", side_effect=rates) as source_rates:
+            self.use_tool = ("monthly_spending", args)
+            answer = self.send("¿Cuánto gasté el mes pasado?")
+            self.assertIn(f"{total} USD", answer)
+            self.assertTrue(answer.endswith("¿Quieres el desglose?"))
+            self.assertNotIn("USDT", answer)
+            self.use_tool = ("monthly_spending", {**args, "currency": "COP"})
+            answer = self.send("¿Cuánto gasté en pesos colombianos el mes pasado?")
+            self.assertIn("COP", answer)
+            self.assertNotIn("USD", answer)
+            source_rates.assert_called_once()
+
+        with patch("gateway.spending_usd.historical_rates",
+                   side_effect=lambda days: {code: {} for code in days}):
+            self.use_tool = ("monthly_spending", args)
+            self.assertIn("Me faltan tasas verificadas de COP, USDT", self.send("¿Cuánto gasté el mes pasado?"))
+
+    def test_next_month_forecast_is_grounded_in_the_linked_history(self):
+        with self.ledger.transaction() as state:
+            profile = state.binding["agent_profile"]
+        self.use_tool = ("next_month_forecast", {"language": "es"})
+        question = "¿Cuánto gastaremos el próximo mes?"
+        self.assertIn("Necesito tres meses completos", self.send(question))
+        self.assertTrue(analytics.sync_history(analytics.database_path(), profile, binding_for("luna"), page_budget=40))
+        answer = self.send(question)
+        self.assertIn("estimo un gasto de", answer)
+        self.assertIn("COP", answer)
+        self.assertIn("USDT", answer)
+        self.assertIn("tres últimos meses completos", answer)
+        self.assertEqual(len(self.model_turns), 2)
 
     def test_market_comparison_defaults_to_text_and_speaks_a_rounded_summary_when_requested(self):
         self.chat.transcriber = Mock()

@@ -288,7 +288,7 @@ def totals(rows):
     return result
 
 
-def weekly_spending_snapshot(path, profile, binding, *, now=None):
+def weekly_spending_snapshot(path, profile, binding, *, now=None, include_expenses=False):
     scope = account_scope(profile, binding)
     empty = {"as_of": None, "weekly": []}
     if environment() != "staging" or not Path(path).is_file():
@@ -306,20 +306,24 @@ def weekly_spending_snapshot(path, profile, binding, *, now=None):
         as_of = min(instant(state["completed"]).astimezone(BOGOTA), now)
         if as_of.date() != now.date() or previous_start < imported_from:
             return empty
-        rows = db.execute("""SELECT currency,amount,occurred_at FROM movements WHERE scope=? AND direction='expense'
+        rows = db.execute("""SELECT date,currency,amount,occurred_at,category FROM movements WHERE scope=? AND direction='expense'
                              AND date BETWEEN ? AND ?""",
                           (scope, previous_start.astimezone(timezone.utc).date().isoformat(),
                            as_of.astimezone(timezone.utc).date().isoformat())).fetchall()
     if any(not row["occurred_at"] for row in rows):
         return empty
     timestamped = [(instant(row["occurred_at"]), row) for row in rows]
+    current_rows = [row for at, row in timestamped if start <= at <= as_of]
+    previous_rows = [row for at, row in timestamped if previous_start <= at <= as_of - length]
     with localcontext() as context:
         context.prec = 80
-        current = totals(row for at, row in timestamped if start <= at <= as_of)
-        previous = totals(row for at, row in timestamped if previous_start <= at <= as_of - length)
-    return {"as_of": as_of.isoformat(), "weekly": [
+        current, previous = totals(current_rows), totals(previous_rows)
+    result = {"as_of": as_of.isoformat(), "weekly": [
         {"currency": unit, "current": decimal_text(current[unit]), "previous": decimal_text(previous[unit])}
         for unit in sorted(current.keys() | previous.keys())]}
+    if include_expenses:
+        result.update(expense_periods(current_rows, previous_rows))
+    return result
 
 
 def baseline_stats(rows):
@@ -348,7 +352,20 @@ def spending_filter(category):
     return " AND category=?", (category,)
 
 
-def spending_report(db, scope, today, *, spending_category=None):
+def expense_periods(current, previous):
+    def grouped(rows):
+        by_day = defaultdict(Decimal)
+        with localcontext() as context:
+            context.prec = 80
+            for row in rows:
+                by_day[row["date"], row["currency"], row["category"]] += Decimal(row["amount"])
+        return [{"date": day, "currency": unit, "category": category, "amount": decimal_text(amount)}
+                for (day, unit, category), amount in sorted(by_day.items())]
+
+    return {"current_expenses": grouped(current), "previous_expenses": grouped(previous)}
+
+
+def spending_report(db, scope, today, *, spending_category=None, include_expenses=False):
     current_start = month_start(today).isoformat()
     previous_start = month_start(today, -1).isoformat()
     condition, category_args = spending_filter(spending_category)
@@ -383,11 +400,14 @@ def spending_report(db, scope, today, *, spending_category=None):
                     anomalies.append({**dict(row), "mean": decimal_text(mean.quantize(Decimal("0.0001"))),
                                       "standard_deviation": decimal_text(deviation.quantize(Decimal("0.0001"))),
                                       "sample_count": count})
-    return {"monthly": monthly, "anomalies": anomalies[:20],
-            "categories": [{"category": category, "currency": unit, "amount": decimal_text(amount)}
-                           for (category, unit), amount in sorted(categories.items())],
-            "daily": [{"date": day, "currency": unit, "amount": decimal_text(amount)}
-                      for (day, unit), amount in sorted(daily.items())]}
+    result = {"monthly": monthly, "anomalies": anomalies[:20],
+              "categories": [{"category": category, "currency": unit, "amount": decimal_text(amount)}
+                             for (category, unit), amount in sorted(categories.items())],
+              "daily": [{"date": day, "currency": unit, "amount": decimal_text(amount)}
+                        for (day, unit), amount in sorted(daily.items())]}
+    if include_expenses:
+        result.update(expense_periods(current, previous))
+    return result
 
 
 def check_month(value):
@@ -397,7 +417,7 @@ def check_month(value):
 
 
 def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=None, month=None, active_sessions=None,
-                       spending_category=None):
+                       spending_category=None, include_expenses=False):
     scope = account_scope(profile, binding)
     today = today or datetime.now(timezone.utc).date()
     requested = check_month(month) if month is not None else None
@@ -447,8 +467,9 @@ def dashboard_snapshot(path, profile, binding, today=None, *, expected_source=No
                                 ORDER BY date DESC,occurred_at DESC,id LIMIT ?""",
                             (scope, earliest, last_day.isoformat(), *category_args, 250 if staging else 50))
         transactions = [{name: value for name, value in dict(row).items() if value is not None} for row in recent]
-        return {**result, **spending_report(db, scope, last_day, spending_category=spending_category),
-                "transactions": transactions}
+        report = spending_report(db, scope, last_day, spending_category=spending_category,
+                                 include_expenses=include_expenses)
+        return {**result, **report, "transactions": transactions}
 
 
 def list_skills(db, scope, *, active_sessions=None):

@@ -318,6 +318,10 @@ In staging, send **“Activa avisos de ingresos al 20%”** and then **“Simula
 
 Monthly spending answers lead with the requested total or comparison and offer a breakdown. The follow-up reads the same period and category in the active private chat. Subscription comparisons use settled charges classified as subscriptions.
 
+When no original currency is specified, weekly and monthly summaries use USD. The local report converts settled expenses using historical reference rates for the date of each movement. The requests to rate providers contain asset codes and dates. Fiat uses Frankfurter rates and supported crypto uses Kraken daily closes. The summary reports unavailable currencies when a full conversion is unavailable. Explicit original-currency requests retain that denomination. Alerts stay scoped to their saved rules. [Frankfurter](https://frankfurter.dev/) · [Kraken daily prices](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
+
+Ask **“¿Cuánto gastaremos el próximo mes?”** for a forecast by original currency. The forecast takes the median of each currency's monthly expense totals over the previous three complete months. It uses the linked account's settled history, with bills and recurring charges included in the monthly totals. Beli asks for more history when coverage is insufficient. The separate recurring-charge demo forecasts timing and amounts by merchant.
+
 Monthly spending and anomaly reports use the reply language selected by Hermes for the current message or transcript. The chat and dashboard share Spanish and English category labels. The ledger groups movements by stable category codes and keeps each amount in its original currency.
 
 The worker imports dated, settled activity into a separate SQLite database. A profile and its current provider binding select the history. The production worker initially requests the current month and six preceding months. In staging it imports the current month and twelve preceding months, including a one-time expansion for existing stage histories. Imports resume partially completed pages and overlap windows for late transactions. The production worker uses the expanded connector’s authorized transaction-history capability. After the first upgrade, restart the Mac connector and renew its authorization so the worker can use the history socket operation. The staging ledger generates daily fictional purchases against a separate prepaid card with a monthly allowance. A UTC watermark fills missed days once after a restart. Named recurring charges populate the synthetic statement and leave wallet balances available for approval demonstrations.
@@ -405,6 +409,9 @@ The historical register below includes previous owner acceptance observations fr
 | IT-55 | Verify BuildSol speech and the 3D mascot on paired devices using the configured bot | 🟠 PENDING |
 | IT-56 | Compare the currency dashboard with a newly authorized real belo wallet | 🟠 PENDING |
 | IT-57 | Preserve saved obligations while adding fictional subscriptions and phone bills and show their named charges across twelve complete months | 🟢 DONE |
+| IT-58 | Default typed and transcribed requests to text, opt into voice for the current request and speak rounded comparisons with synthetic delivery | 🟢 DONE |
+| IT-59 | Combine weekly and monthly settled expenses in USD from dated rates and retain explicitly requested currencies using synthetic accounts | 🟢 DONE |
+| IT-60 | Estimate next month's spending by currency from three complete months of scoped synthetic history | 🟢 DONE |
 
 ## Fixes
 

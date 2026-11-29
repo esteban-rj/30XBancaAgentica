@@ -2,6 +2,7 @@ import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from .spoken_numbers import spoken_percent
+from .spending_usd import unavailable_usd_rates
 
 
 AMOUNT = r"[0-9]{1,18}(?:[.,][0-9]{1,8})?\s+[A-Za-z][A-Za-z0-9]{1,11}"
@@ -36,15 +37,16 @@ def display_number(value, language):
     return text.replace(".", ",") if language == "es" else text
 
 
-def comparison(current, previous, unit, language, details, *, voice):
+def comparison(current, previous, unit, language, details, *, voice, change=None):
     english = language == "en"
-    if not previous:
+    if not previous and change is None:
         answer = "The percentage is unavailable because last week's spending was zero." if english else (
             "El porcentaje no se puede calcular porque la semana pasada el gasto fue cero.")
     else:
         with localcontext() as context:
             context.prec = 60
-            change = (current - previous) * 100 / previous
+            if change is None:
+                change = (current - previous) * 100 / previous
             if voice and not details:
                 percent = spoken_percent(change, english)
             else:
@@ -92,12 +94,27 @@ def weekly_spending_display(report, language, *, unit=None, details=False, voice
     if not report["as_of"]:
         return ("I don’t have a complete history for both weeks yet." if english
                 else "Todavía no tengo el historial completo de las dos semanas.")
-    rows = [row for row in report["weekly"] if unit is None or row["currency"] == unit]
+    usd = report.get("usd") if unit is None else None
+    if usd and usd["fx_missing"]:
+        return unavailable_usd_rates(usd["fx_missing"], english)
+    rows = usd["monthly"] if usd else [row for row in report["weekly"] if unit is None or row["currency"] == unit]
     if not rows:
         scope = (f" in {unit}" if english else f" en {unit}") if unit else ""
         return (f"There are no expenses recorded{scope} for either period." if english
                 else f"No hay gastos registrados{scope} en esos períodos.")
     if len(rows) > 1 and not details:
         return "Which currency would you like to compare?" if english else "¿En qué moneda quieres comparar el gasto?"
-    return " ".join(comparison(Decimal(row["current"]), Decimal(row["previous"]), row["currency"], language, details, voice=voice)
-                    for row in rows)
+    precise = usd["change_percent_precise"] if usd else None
+    result = " ".join(comparison(Decimal(row["current"]), Decimal(row["previous"]), row["currency"], language, details,
+                                 voice=voice, change=Decimal(precise) if precise is not None else None)
+                      for row in rows)
+    if usd and not details:
+        lead = "In US dollars, " if english else "En dólares, "
+        return lead + result[0].lower() + result[1:]
+    if usd and details and any(row["currency"] != "USD" for row in report["weekly"]):
+        by_currency = " ".join(comparison(Decimal(row["current"]), Decimal(row["previous"]), row["currency"], language,
+                                          True, voice=voice)
+                               for row in report["weekly"])
+        heading = "By original currency" if english else "Por moneda original"
+        return f"{result}\n{heading}\n{by_currency}"
+    return result
