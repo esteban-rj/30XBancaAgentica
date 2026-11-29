@@ -3,67 +3,69 @@
 
 # Beli
 
+**English** · [Español](README.es.md)
+
 ![Beli, a violet 3D assistant, with the belo and 30X logos](docs/media/beli-cover.webp)
 
-**Give your money a plan, in one chat.** Tell Beli what you want to save, which bill is coming up, or what you expect to spend. Write or send a voice note on WhatsApp or Telegram. Add **“Respóndeme en voz”** to hear a short answer in a Colombian voice when audio is enabled.
+**Give your money a plan, in one chat.** Tell Beli what you want to save, which bill is coming up, or what you expect to spend. Write or send a voice note on WhatsApp or Telegram. Add **“Reply by voice”** to hear a short answer in a Colombian voice when audio is enabled.
 
 Built for the belo Agentic Banking challenge at the 30X Hackathon. [belo](https://www.belo.app/co) · [30X Hackathon](https://hackathon.30x.com/)
 
 ## What you can ask Beli
 
-The clips replay conversations with fictional accounts in the simulator. Review every proposed movement before approving it.
+The clips show English translations of simulated conversations with fictional accounts. Review every proposed movement before approving it.
 
 ### 1. Give every deposit a job
 
-**“Activa avisos de ingresos al 20%.”** Beli can alert you when a deposit arrives, calculate your share and help you choose a matching savings vault. Try a vault transfer with owner approval in the simulator.
+**“Turn on income alerts at 20%.”** Beli can alert you when a deposit arrives, calculate your share and help you choose a matching savings vault. Try a vault transfer with owner approval in the simulator.
 
 **Coming next.** Put the share to work automatically and get alerts when there is a good time to move it.
 
-![Beli calculates a share of a fictional deposit and asks which vault to use](docs/media/beli-chat-income.gif)
+![Beli calculates a share of a fictional deposit and asks which vault to use](docs/media/beli-chat-income-en.gif)
 
 ### 2. Get paid and plan for what's due
 
-**“Crea un cobro de 19 USDT.”** Practice creating a collection link and previewing an exchange. Tell Beli what you need to reserve for taxes and when rent or bills are due. Beli saves those obligations after you confirm them. For a real collection, Beli can guide you through belopay.
+**“Create a payment request for 19 USDT.”** Practice creating a collection link and previewing an exchange. Tell Beli what you need to reserve for taxes and when rent or bills are due. Beli saves those obligations after you confirm them. For a real collection, Beli can guide you through belopay.
 
 **Coming next.** Automatically set aside taxes and schedule fixed payments after collection.
 
-![Beli helps a fictional business collect a payment, preview an exchange and plan a tax reserve](docs/media/beli-chat-collections.gif)
+![Beli helps a fictional business collect a payment, preview an exchange and plan a tax reserve](docs/media/beli-chat-collections-en.gif)
 
 ### 3. Catch a charge that stands out
 
-**“¿Qué cobros raros tuve este mes?”** Beli can flag an unusual expense and help you review the subscriptions and bills you expect. Try a card freeze with owner approval in the simulator.
+**“What unusual charges did I have this month?”** Beli can flag an unusual expense and help you review the subscriptions and bills you expect. Try a card freeze with owner approval in the simulator.
 
 **Coming next.** Pay recurring bills on schedule and pause a live card automatically when a charge needs a closer look.
 
-![Beli flags an unusual expense, lists saved bills and prepares a simulated card freeze for review](docs/media/beli-chat-spending.gif)
+![Beli flags an unusual expense, lists saved bills and prepares a simulated card freeze for review](docs/media/beli-chat-spending-en.gif)
 
 ### 4. Stay in control of what gets paid
 
-**“Prepara una cotización para pagar una factura de 12 USDT a Servicios Demo.”** Beli prepares a quote so you can check the amount and destination before a payment goes out. Try this with a fictional merchant.
+**“Prepare a quote to pay a 12 USDT bill to Servicios Demo.”** Beli prepares a quote so you can check the amount and destination before a payment goes out. Try this with a fictional merchant.
 
 **Coming next.** Set a spending limit and ask for approval when a purchase would exceed it.
 
-![Beli prepares a fictional merchant payment and sends it for owner review](docs/media/beli-chat-budget.gif)
+![Beli prepares a fictional merchant payment and sends it for owner review](docs/media/beli-chat-budget-en.gif)
 
 ### 5. See next month coming
 
-**“¿Cuánto gastaremos el próximo mes?”** Beli follows recent spending trends and gives you one estimate in US dollars across currencies. Ask for a specific currency to see the estimate in that currency.
+**“How much will we spend next month?”** Beli follows recent spending trends and gives you one estimate in US dollars across currencies. Ask for a specific currency to see the estimate in that currency.
 
-![Beli forecasts next month's spending in US dollars from a fictional account](docs/media/beli-chat-forecast.gif)
+![Beli forecasts next month's spending in US dollars from a fictional account](docs/media/beli-chat-forecast-en.gif)
 
 ### 6. Find the subscriptions you can drop
 
-**“¿Qué suscripciones puedo eliminar para ahorrar?”** Beli compares similar subscriptions you have saved and shows how much you could keep each billing cycle. Tell it which services you use to decide which one is worth keeping.
+**“Which subscriptions could I drop to save money?”** Beli compares similar subscriptions you have saved and shows how much you could keep each billing cycle. Tell it which services you use to decide which one is worth keeping.
 
-![Beli compares the price of two saved streaming subscriptions and shows the possible savings](docs/media/beli-chat-savings.gif)
+![Beli compares the price of two saved streaming subscriptions and shows the possible savings](docs/media/beli-chat-savings-en.gif)
 
 ### 7. See how your savings hold up against the dollar
 
-**“¿Qué rendimiento lleva mi alcancía? ¿Cómo cambió su moneda frente al dólar?”** Ask for the rate or earnings your vault reports when your account shares that information. Check the movement of supported currencies against USD in the dashboard.
+**“How much has my savings vault earned? How did its currency move against the dollar?”** Ask for the rate or earnings your vault reports when your account shares that information. Check the movement of supported currencies against USD in the dashboard.
 
 **Coming next.** See the return of each vault in dollars, including what it earned and how its currency moved.
 
-![Beli explains what a savings vault reports and checks a currency against USD](docs/media/beli-chat-vaults.gif)
+![Beli explains what a savings vault reports and checks a currency against USD](docs/media/beli-chat-vaults-en.gif)
 
 ## Your money at a glance
 
