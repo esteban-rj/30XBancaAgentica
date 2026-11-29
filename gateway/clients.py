@@ -13,6 +13,10 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
+def audit_event(event, **fields):
+    print(json.dumps({"event": event, **fields}), flush=True)
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -62,15 +66,36 @@ class HermesIntentClient:
 class BelocitoClient:
     _omitted = object()
 
-    def __init__(self, url, audit=None):
+    def __init__(self, url, audit=None, *, channel="whatsapp"):
         if url != "http://hermes:8090":
             raise ValueError("Use the private Compose Hermes endpoint.")
         self.host = urlsplit(url).netloc
         self.audit = audit
+        self.channel = channel
+
+    def income_notification(self, profile, binding, session, turn, *, delivered=False):
+        payload = {"profile": profile, "binding": binding, "session": session, "turn": turn,
+                   "op": "delivered" if delivered else "poll"}
+        with closing(http.client.HTTPConnection(self.host, timeout=15)) as conn:
+            conn.request("POST", "/income-notification", json.dumps(payload), {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                raw = response.read(1025)
+                if response.status != 200 or len(raw) > 1024:
+                    raise OSError("Income notification unavailable")
+                result = json.loads(raw)
+                if delivered and result == {"accepted": True}:
+                    return None
+                if not delivered and isinstance(result, dict) and set(result) == {"notice"}:
+                    notice = result["notice"]
+                    if notice is None or isinstance(notice, str) and 0 < len(notice) <= 512 and notice.isprintable():
+                        return notice
+                raise ValueError("Invalid income notification")
 
     def respond(self, text, binding, profile, turn, *, session=None, retry=_omitted, private_reference=None):
         result = None
         payload = {"text": text, "binding": binding, "profile": profile, "turn": turn}
+        if self.channel == "telegram":
+            payload["channel"] = self.channel
         if session is not None:
             payload["session"] = session
         if private_reference is not None:
@@ -95,29 +120,6 @@ class BelocitoClient:
         if self.audit:
             self.audit("belocito_reply", received=int(result is not None))
         return result
-
-
-class BankAPI:
-    def __init__(self, url, token, transport=request):
-        self.url = url.rstrip("/")
-        self.token = token
-        self.transport = transport
-
-    def state(self):
-        return self.transport(self.url + "/api/state", self.token)
-
-    def status(self, ref):
-        try:
-            return self.transport(self.url + "/api/operations/" + ref, self.token)
-        except HTTPError as error:
-            if error.code == 404:
-                return None
-            raise
-
-    def propose(self, request_id, payee, amount, currency):
-        return self.transport(self.url + "/api/proposals", self.token, {
-            "request_id": request_id, "payee": payee, "amount": amount, "currency": currency
-        })
 
 
 class WhatsApp:
@@ -148,11 +150,16 @@ class WhatsApp:
             if not isinstance(result, dict) or result.get("id") != self.phone_id:
                 raise ValueError(failure)
 
+    @staticmethod
+    def accepted(result):
+        messages = result.get("messages") if isinstance(result, dict) else None
+        return (isinstance(messages, list) and len(messages) == 1 and isinstance(messages[0], dict)
+                and isinstance(messages[0].get("id"), str) and bool(messages[0]["id"]))
+
     def send_message(self, body):
         url = self.base + "/" + self.phone_id + "/messages"
         if not self.audit:
-            self.transport(url, self.token, body)
-            return
+            return self.accepted(self.transport(url, self.token, body))
         try:
             result = self.transport(url, self.token, body)
         except HTTPError as error:
@@ -168,15 +175,14 @@ class WhatsApp:
         except (OSError, ValueError):
             self.audit("meta_reply_error", http_status=0, graph_code=0)
             raise OSError("Meta delivery was not confirmed.") from None
-        messages = result.get("messages") if isinstance(result, dict) else None
-        if not (isinstance(messages, list) and len(messages) == 1 and isinstance(messages[0], dict)
-                and isinstance(messages[0].get("id"), str) and messages[0]["id"]):
+        if not self.accepted(result):
             self.audit("meta_reply_error", http_status=0, graph_code=0)
             raise OSError("Meta delivery was not confirmed.")
         self.audit("meta_reply_accepted", messages=1)
+        return True
 
     def send(self, sender, text):
-        self.send_message({
+        return self.send_message({
             "messaging_product": "whatsapp", "to": sender, "type": "text",
             "text": {"body": text, "preview_url": False}
         })

@@ -8,8 +8,9 @@ import time
 from pathlib import Path
 from unittest.mock import Mock
 
-from gateway.channel import Channel, Ledger, Webhook
-from gateway.clients import BankAPI, Hermes, WhatsApp
+from gateway.channel import Channel, Webhook
+from gateway.store import Ledger
+from gateway.clients import Hermes, WhatsApp
 
 
 def main():
@@ -34,13 +35,14 @@ def main():
             return {}
         raise AssertionError("Unexpected WhatsApp request.")
 
-    bank_transport = Mock(return_value={"currency": "COP", "balance": 300000, "available_budget": 120000})
-    bank = BankAPI("https://bank.invalid", "fixture", bank_transport)
+    connector = Mock()
+    connector.read.return_value = [{"currency": "USDT", "amount": "5.25"}]
+    binding = "a" * 64
     whatsapp = WhatsApp(phone, "fixture", "v25.0", graph)
     hermes = Hermes(os.environ["HERMES_PYTHON"], os.environ["HERMES_SOURCE_ROOT"])
     with tempfile.TemporaryDirectory() as directory:
         bindings = Ledger(str(Path(directory) / "bindings.sqlite"))
-        channel = Channel(bindings, bank, whatsapp, "https://wallet.invalid", transcriber=hermes)
+        channel = Channel(bindings, whatsapp, transcriber=hermes, connector=connector)
         webhook = Webhook("fixture", "fixture", phone, channel)
 
         def deliver(message_id, kind, data):
@@ -53,6 +55,8 @@ def main():
                 raise AssertionError("Synthetic webhook was rejected.")
 
         deliver("wamid.pair", "text", {"body": "vincula " + bindings.invite(sender)})
+        deliver("wamid.connect", "text", {"body": "conecta belo " + binding})
+
         def deliver_voice(label, media):
             start = time.monotonic()
             deliver("wamid." + label, "audio", {"id": media, "mime_type": "audio/ogg; codecs=opus"})
@@ -62,13 +66,13 @@ def main():
                 raise AssertionError("Voice processing exceeded the 30-second gateway request budget.")
 
         deliver_voice("Spanish", "8101")
-        bank_transport.assert_called_once_with("https://bank.invalid/api/state", "fixture")
-        expected = "Saldo de la billetera de prueba: COP 300.000. Presupuesto disponible: COP 120.000."
-        if len(replies) != 2 or replies[-1] != expected:
-            raise AssertionError("The Spanish voice note did not produce the demo wallet balance.")
+        connector.read.assert_called_once_with(sender, binding)
+        expected = "Saldo de tu cuenta de belo:\nUSDT 5.25"
+        if len(replies) != 3 or replies[-1] != expected:
+            raise AssertionError("The Spanish voice note did not produce the linked account balance.")
         deliver_voice("Silent", "8102")
-        bank_transport.assert_called_once_with("https://bank.invalid/api/state", "fixture")
-        if len(replies) != 3 or not replies[-1] or replies[-1] == expected:
+        connector.read.assert_called_once_with(sender, binding)
+        if len(replies) != 4 or not replies[-1] or replies[-1] == expected:
             raise AssertionError("A silent voice note produced a balance or did not receive a reply.")
     print("Spanish voice balance and silence smoke tests passed.")
 

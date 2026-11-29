@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATED = ("BANK_OWNER_SECRET", "BANK_SERVICE_TOKEN", "WHATSAPP_CLOUD_VERIFY_TOKEN")
+GENERATED = ("BANK_OWNER_SECRET", "WHATSAPP_CLOUD_VERIFY_TOKEN")
 
 
 def configure(root, public_defaults):

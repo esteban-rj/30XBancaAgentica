@@ -24,7 +24,7 @@ class ContextTests(unittest.TestCase):
         self.belo = tool_owner("belo_get_balances", data={"balances": [
             {"currency": "BTC", "amount": "0.991701"}, {"currency": "ETH", "amount": "18.62473"}]})
         self.memory = tool_owner("list_obligations", "save_obligation", "forget_memory")
-        self.demo = tool_owner()
+        self.linked = tool_owner()
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.memory_file = Path(self.directory.name) / "fixture.sqlite3"
@@ -35,7 +35,7 @@ class ContextTests(unittest.TestCase):
                   if durable else self.memory)
         with redirect_stdout(io.StringIO()):
             return respond(text, BINDING, profile, turn, session=session, retry=retry, history=self.history,
-                           call=call, belo=self.belo, memory=memory, demo=self.demo)
+                           call=call, belo=self.belo, memory=memory, linked=self.linked)
 
     def assistant(self, reply, check=None):
         def model(**request):

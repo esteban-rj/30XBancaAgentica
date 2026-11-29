@@ -54,7 +54,7 @@ class FinancialMemoryTests(unittest.TestCase):
             return Stream(chunk("Olivo tampoco figura en tu lista.", "stop"))
 
         reply = respond(followup, "", profile, key("followup"), session=session, history=history,
-                        call=model, memory=memory, belo=tool_owner(), demo=tool_owner())
+                        call=model, memory=memory, belo=tool_owner(), linked=tool_owner())
         self.assertEqual(reply, "Olivo tampoco figura en tu lista.")
         with self.assertRaises(ValueError):
             memory.call("save_obligation", self.bill)
@@ -98,7 +98,7 @@ class FinancialMemoryTests(unittest.TestCase):
         def ask(turn, message, call=model, *, pairing=session, retry=False):
             with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
                 return respond(message, "", profile, key(turn), session=pairing, call=call,
-                               history=history, belo=tool_owner(), demo=tool_owner(), retry=retry)
+                               history=history, belo=tool_owner(), linked=tool_owner(), retry=retry)
 
         preview = ask("prepare", statement)
         self.assertIn("energía · COP 72000 · mensual", preview)
@@ -136,11 +136,11 @@ class FinancialMemoryTests(unittest.TestCase):
         model = Mock(return_value=tool_stream("save_obligation", fields))
         with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
             reply = respond("Registra Energía por 72 mil pesos colombianos cada mes", "", profile, key("draft"),
-                            session=session, call=model, history=history, belo=tool_owner(), demo=tool_owner())
+                            session=session, call=model, history=history, belo=tool_owner(), linked=tool_owner())
             self.assertIn("«sí»", reply)
             respond("Olvida esta conversación", "", profile, key("reset"), session=session, history=history)
             reply = respond("Sí", "", profile, key("confirm"), session=session, history=history,
-                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), demo=tool_owner())
+                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), linked=tool_owner())
         self.assertEqual(reply, "¿A qué te refieres?")
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
 
@@ -153,12 +153,12 @@ class FinancialMemoryTests(unittest.TestCase):
         model = Mock(return_value=tool_stream("prepare_obligation", fields))
         with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
             reply = respond("¿Puedes guardarme la energía? Cuesta 72 pesos cada mes.", "", profile, key("draft"),
-                            session=session, call=model, history=history, belo=tool_owner(), demo=tool_owner())
+                            session=session, call=model, history=history, belo=tool_owner(), linked=tool_owner())
             self.assertIn("COP 72 ·", reply)
             self.assertNotIn("72.000", reply)
             now += 1800
             reply = respond("Sí", "", profile, key("confirm"), session=session, history=history,
-                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), demo=tool_owner())
+                            call=lambda **_: Stream(chunk("¿A qué te refieres?", "stop")), belo=tool_owner(), linked=tool_owner())
         self.assertEqual(reply, "¿A qué te refieres?")
         self.assertEqual(self.session("list").call("list_obligations", {}), {"obligations": []})
 
@@ -172,7 +172,7 @@ class FinancialMemoryTests(unittest.TestCase):
         def ask(turn, message, model):
             with patch.dict(os.environ, {"BELOCITO_DB": str(self.path)}):
                 return respond(message, "", profile, key(turn), session=session, history=history,
-                               call=model, belo=tool_owner(), demo=tool_owner())
+                               call=model, belo=tool_owner(), linked=tool_owner())
 
         def prepare(**_):
             return tool_stream("prepare_obligation", fields)

@@ -3,8 +3,7 @@ import re
 from banking.balance_data import SYMBOL
 
 
-REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,100}")
-ACTIONS = ("list_balances", "asset_balance", "budget", "status", "payment", "clarify", "help")
+ACTIONS = ("list_balances", "asset_balance", "clarify", "help")
 CONTROL = re.compile(
     r"\b(?:conecta|desconecta)[\s:_-]*belo\b|^\s*(?:vincular?|desvincular?|disconnect|unlink)\b"
     r"|\b(?:link|vincula)\s*[:=<]\s*\S|\b(?:link|vincula)\s+(?:code|c[oó]digo)\b"
@@ -20,7 +19,6 @@ SECRET = re.compile(
     re.I,
 )
 OPAQUE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")
-STATUS_CONTEXT = re.compile(r"\b(?:estado|operaci[oó]n|referencia|transferencia|movimiento|status|operation|reference|transfer)\b", re.I)
 REFERENCE_ALIAS = "provided-operation-reference"
 BELO_PRIVATE_REFERENCE = re.compile(
     r"(?:[a-fA-F0-9]{24}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
@@ -35,21 +33,19 @@ EXCHANGE_OR_TRANSFER = re.compile(
     r"transfi[ée]r\w*|transfer\w*|paga|pagar|pay|buy|sell|compra|vende)\b", re.I)
 
 
-def prepare_message(text, *, allow_private_reference=False, allow_belo_reference=False):
+def prepare_message(text, *, allow_belo_reference=False):
     if CONTROL.search(text) or SECRET.search(text) or re.fullmatch(r"\s*\d[\d -]{2,10}\d\s*", text):
         return None, None
     opaque = [token for token in OPAQUE.findall(text)
               if re.search(r"[0-9_-]", token) or token == text.strip() or
+              re.fullmatch(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{48})", token) or
               (allow_belo_reference and BELO_PRIVATE_REFERENCE.fullmatch(token)) or
-              (allow_private_reference and re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", token)) or
               (len(token) in (32, 43, 64) and len(re.findall(r"(?<=[a-z])[A-Z]", token)) >= 5)]
     if not opaque:
         return text, None
     if len(opaque) != 1 or REFERENCE_ALIAS in text:
         return None, None
-    provider_reference = allow_belo_reference and BELO_PRIVATE_REFERENCE.fullmatch(opaque[0])
-    demo_reference = (allow_private_reference or STATUS_CONTEXT.search(text)) and re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{48})", opaque[0])
-    if not (provider_reference or demo_reference):
+    if not allow_belo_reference or not BELO_PRIVATE_REFERENCE.fullmatch(opaque[0]):
         return None, None
     return text.replace(opaque[0], REFERENCE_ALIAS), opaque[0]
 
@@ -66,17 +62,8 @@ def validate_intent(value, text, private_reference=None):
             return None
     elif currency is not None:
         return None
-    if action == "status":
-        if (not isinstance(reference, str) or not REFERENCE.fullmatch(reference) or
-                not re.search(r"(?<![A-Za-z0-9_-])" + re.escape(reference) + r"(?![A-Za-z0-9_-])", text)):
-            return None
-        if private_reference:
-            if reference != REFERENCE_ALIAS:
-                return None
-            reference = private_reference
-    elif reference is not None or private_reference:
+    if reference is not None or private_reference:
         return None
-    if (action in ("list_balances", "asset_balance", "budget", "status") and NEGATION.search(text) or
-            action in ("list_balances", "asset_balance") and EXCHANGE_OR_TRANSFER.search(text)):
+    if action in ("list_balances", "asset_balance") and (NEGATION.search(text) or EXCHANGE_OR_TRANSFER.search(text)):
         return None
     return action, currency, reference, language

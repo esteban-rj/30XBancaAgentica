@@ -20,7 +20,6 @@ After sign-in, Terminal lists the scopes returned by belo and the number of tool
 
 1. Send **`saldo`** as a new text message. Look for BELOCITO’s answer containing the amounts and denominations returned by belo, or an explanation if none were reported. Compare with the same account in the belo app. You can confirm success without sharing amounts or screenshots.
 2. With the Mac still awake and connected, enable OpenAI transcription in the gateway and send a new WhatsApp voice note saying **“saldo”**. The gateway obtains a transcript, Hermes selects the tool and creates the reply, and WhatsApp delivers it as text.
-3. Send **`presupuesto`** to read the demo budget. Budget rules and demo bill payments use the synthetic wallet.
 
 For a single asset, send **“¿Todavía tengo USDC disponible?”** or record **“¿Cuánto ether me queda?”**. Terra interprets the wording and asset in Hermes. The reply contains the requested currency amount from belo. A reported zero, a missing asset and an unavailable connector produce distinct responses.
 
@@ -48,11 +47,26 @@ To move money, ask for a quote and specify the intended amount, currency and des
 | Client registration is declined | Ask belo for a public client ID approved for the exact redirect `http://127.0.0.1:8765/callback`. Set `BELO_CLIENT_ID` in the private `.env` and run the connector again. |
 | The callback page cannot connect | Open the authorization link on the Mac running the connector. Start a fresh authorization if the process exited or the link expired. |
 | WhatsApp asks for a wallet pairing code | Complete the original phone pairing first, then send the connector command from that same phone. |
-| The reply says “billetera de prueba” | Send the pairing command printed by the current connector to the test sender and wait for acknowledgment before sending `saldo` again. |
 | The real balance is unavailable | Check that the Mac is awake, the connector is running and the account authorization is current. Retry with a new `saldo` message. An unavailable connector produces an unavailable reply for the linked account. |
 
 ## Disconnect and reconnect
 
-Send **`desconecta belo`** from the paired phone to return balance queries to the demo wallet. Press **Control-C** in Terminal to stop the connector and discard its in-memory credentials. To reconnect with the saved public client ID, repeat the authorization command and send the new pairing command from the same phone.
+Send **`desconecta belo`** from the paired phone to remove access to the linked account for future queries. Press **Control-C** in Terminal to stop the connector and discard its in-memory credentials. To reconnect with the saved public client ID, repeat the authorization command and send the new pairing command from the same phone.
 
 The phone binding persists in the gateway volume. The expanded connector keeps each quote in memory until approval, expiry or restart. The owner service records decisions in its local SQLite database. After an uncertain result, it checks the original provider ID. The connector reaches the gateway over a private local connection independent of the public webhook tunnel.
+
+## Upgrade an existing connector session
+
+An already running connector keeps its original code and OAuth grant in memory when the rest of Compose is upgraded. Existing balance and quote tools continue to use that session. To use newly added connector operations, finish any open quote reviews, then close the connector with **Control-C** in its Terminal. If it was launched detached, stop that specific connector container. Run the expanded authorization command above and use the new pairing command from the same WhatsApp phone. Renewing the session requires the owner's consent in the browser.
+
+## Income alerts
+
+Link the paired phone to an expanded connector running the current version with `transactions:read`. Send **`activa avisos de ingresos`** or **`enable income alerts`**. To choose a share for the question, send **`activa avisos de ingresos al 10%`** or **`enable income alerts at 10%`**, replacing 10 with a whole percentage from 1 to 100. You can also leave the percentage open. To stop, send **`desactiva avisos de ingresos`** or **`disable income alerts`**.
+
+With the Mac awake and the grant active, the gateway checks every two minutes while the paired phone's latest signed user message is within the WhatsApp customer service window. It stops shortly before the 24-hour cutoff and resumes after a new user message. An eligible reply in the chat can also include a question. Background checks pause during an active conversation decision. The gateway omits alerts outside the service window. Business-initiated messages outside that window require an approved message template. [WhatsApp Business Messaging Policy](https://business.whatsapp.com/policy)
+
+BELOCITO checks deposits created after opt-in. It recognizes a positive amount and the provider's `success` status. The transaction catalog also lists transfers but does not distinguish every incoming transfer from an outgoing one. Only entries classified as deposits qualify. BELOCITO reads one page of up to 50 movements per check, then revisits the history to pick up deposits that settle later. A backlog can delay an alert.
+
+Each eligible deposit can trigger one question about setting aside a share. The question omits balances, amounts, receipts and counterparties. Within 30 minutes, reply **`sí`** to calculate your chosen share, supply a percentage such as **`20%`**, or decline with **`no`**. When you have left the share open, an affirmative reply asks which percentage to calculate. The connector rechecks the original settled deposit and returns the exact share in its currency. If the original amount cannot be verified, BELOCITO asks for the exact terms. To request a quote, send the intended amount, currency and destination together. A debit requires separate approval on the authenticated owner page on the Mac and any approval requested by belo.
+
+The preference belongs to the paired phone and its current connector session. Reconnect and opt in again after changing that pairing. Disabling income alerts or asking to forget financial memory removes the preference and recorded deposit matches. SQLite stores only pseudonymous identifiers for matched deposits and turns, plus the timing and preferences used to check the ledger and handle replies.

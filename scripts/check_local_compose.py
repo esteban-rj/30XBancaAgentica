@@ -35,7 +35,7 @@ def probe_hermes():
         with conn.getresponse() as response:
             if response.status != 503:
                 raise ValueError("Hermes must report provider unavailability without an API key.")
-    for path in ("/respond", "/interpret", "/whatsapp/agent/demo-read"):
+    for path in ("/respond", "/interpret", "/income-notification", "/whatsapp/agent/linked-balances"):
         if ingress_response("POST", path, body, headers)[0] != 404:
             raise ValueError("The public webhook ingress exposed a private agent endpoint.")
 
@@ -176,7 +176,7 @@ def main():
     hermes_image = project + ":hermes"
     env = {key: value for key, value in os.environ.items()
            if key.startswith(("DOCKER_", "BUILDKIT_")) or key in ("PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR")}
-    env.update(BANK_OWNER_SECRET=secrets.token_urlsafe(32), BANK_SERVICE_TOKEN=secrets.token_urlsafe(32),
+    env.update(BANK_OWNER_SECRET=secrets.token_urlsafe(32),
                WHATSAPP_CLOUD_VERIFY_TOKEN=secrets.token_urlsafe(32), WHATSAPP_CLOUD_APP_SECRET=secrets.token_hex(16),
                WHATSAPP_CLOUD_PHONE_NUMBER_ID="12345", WHATSAPP_GRAPH_VERSION="v25.0",
                WHATSAPP_CLOUD_ACCESS_TOKEN="synthetic", GATEWAY_STT_PROVIDER="off")
@@ -185,7 +185,7 @@ def main():
         override.write_text(f"""services:
   payments:
     image: {app_image}
-    ports: !reset []
+    ports: !override ["127.0.0.1::8080"]
   gateway:
     image: {app_image}
     ports: !reset []
@@ -197,7 +197,6 @@ def main():
       OPENAI_API_KEY: ""
     volumes: [./scripts:/checks:ro]
 networks:
-  wallet: {{internal: true}}
   connector: {{internal: true}}
   edge: {{internal: true}}
   model_egress: {{internal: true}}
@@ -210,12 +209,22 @@ networks:
 
         try:
             run("build", "payments", "hermes")
-            run("up", "--detach", "--no-build", "--wait", "--wait-timeout", "120", "hermes", "ingress")
+            run("up", "--detach", "--no-build", "--wait", "--wait-timeout", "120", "payments", "hermes", "ingress")
+            published = subprocess.check_output([*compose, "port", "payments", "8080"], cwd=ROOT, env=env,
+                                                text=True).strip()
+            address, port = published.rsplit(":", 1)
+            if address != "127.0.0.1":
+                raise ValueError("The owner UI requires a Mac loopback port.")
+            with closing(http.client.HTTPConnection(address, int(port), timeout=4)) as client:
+                client.request("GET", "/api/session", headers={"Host": "127.0.0.1:8080"})
+                with client.getresponse() as response:
+                    if response.status != 401:
+                        raise ValueError("The owner UI must be reachable on loopback and require a sign-in.")
             run("exec", "-T", "hermes", "python", "-B", "-c", "import sys; sys.path.insert(0,'/checks'); "
                 "from check_local_compose import hermes_provider_contract; hermes_provider_contract()")
             run("exec", "-T", "payments", "python", "-c", "import json,urllib.request; "
                 "data=json.load(urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=4)); "
-                "assert data == {'status':'ok','mode':'simulator'}")
+                "assert data == {'status':'ok'}")
             run("exec", "-T", "gateway", "python", "-B", "-c", "import sys; sys.path.insert(0,'/checks'); "
                 "from check_local_compose import probe; probe()")
         finally:

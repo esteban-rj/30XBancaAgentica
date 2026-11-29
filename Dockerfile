@@ -23,7 +23,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: \
     openai==2.54.0 truststore==0.10.5 python-dotenv==1.2.4 'httpx[socks]==0.28.1' \
     ruamel.yaml==0.18.16 ruamel.yaml.clib==0.2.15 requests==2.34.2 rich==14.3.4 prompt_toolkit==3.0.53
 COPY --from=hermes-source /opt/hermes /opt/hermes
-COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/demo_tools.py gateway/SOUL.md /app/gateway/
+COPY gateway/__init__.py gateway/intent.py gateway/hermes_intent_service.py gateway/belocito.py gateway/belocito_memory.py gateway/conversation.py gateway/linked_balances.py gateway/market.py gateway/income.py gateway/SOUL.md /app/gateway/
 COPY banking/__init__.py banking/balance_data.py banking/belo.py banking/belo_oauth.py banking/hermes_mcp.py /app/banking/
 RUN install -d -o 10000 -g 10000 -m 0700 /data /run/belo-grants
 USER 10000:10000

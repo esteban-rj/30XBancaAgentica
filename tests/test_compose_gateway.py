@@ -21,8 +21,7 @@ from gateway.store import Ledger
 META = {"WHATSAPP_CLOUD_PHONE_NUMBER_ID": "12345", "WHATSAPP_CLOUD_VERIFY_TOKEN": "private-verify",
         "WHATSAPP_CLOUD_APP_SECRET": "private-app", "WHATSAPP_CLOUD_ACCESS_TOKEN": "private-meta",
         "WHATSAPP_GRAPH_VERSION": "v27.0"}
-LOCAL = {"GATEWAY_SETUP_MODE": "1", "BANK_API_URL": "http://payments:8080",
-         "BANK_PUBLIC_URL": "http://127.0.0.1:8080", "BANK_SERVICE_TOKEN": "private-bank"}
+LOCAL = {"GATEWAY_SETUP_MODE": "1"}
 
 
 class ComposeGatewayTests(unittest.TestCase):
@@ -98,12 +97,11 @@ class ComposeGatewayTests(unittest.TestCase):
         graph = Mock(return_value=accepted)
         webhook.channel.whatsapp.transport = graph
         code = self.ledger.invite(self.sender)
-        webhook.channel.bank.state = Mock(return_value={"currency": "COP", "balance": 8765, "available_budget": 4321})
         with redirect_stdout(io.StringIO()) as logs:
             paired = dict(self.message, id="private-link-id", text={"body": "vincula " + code})
             self.assertEqual(self.deliver(webhook, paired)[0], 200)
             self.assertEqual(self.deliver(webhook, self.message)[0], 200)
-            self.assertIn("COP 8.765", graph.call_args.args[2]["text"]["body"])
+            self.assertIn("vincula tu cuenta", graph.call_args.args[2]["text"]["body"])
             graph.side_effect = HTTPError("https://example.invalid", 401, "ignored", {},
                                           io.BytesIO(b'{"error":{"code":190,"message":"private error body"}}'))
             with self.assertRaises(OSError):

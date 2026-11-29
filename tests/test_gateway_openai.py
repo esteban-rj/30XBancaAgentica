@@ -30,9 +30,6 @@ class OpenAITranscriptionTests(unittest.TestCase):
             "WHATSAPP_CLOUD_APP_SECRET": "synthetic-app",
             "WHATSAPP_CLOUD_VERIFY_TOKEN": "synthetic-verify",
             "WHATSAPP_GRAPH_VERSION": "v27.0",
-            "BANK_SERVICE_TOKEN": "synthetic-bank",
-            "BANK_API_URL": "http://bank.invalid",
-            "BANK_PUBLIC_URL": "https://public.invalid",
         }
 
     def configured_channel(self):
@@ -54,9 +51,6 @@ class OpenAITranscriptionTests(unittest.TestCase):
                 self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
                 self.assertNotIn("synthetic-transcription", str(args) + kwargs["input"])
                 self.assertFalse(Path(json.loads(kwargs["input"])["file"]).exists())
-            channel.bank.transport = Mock()
-            channel.bank.state()
-            channel.bank.transport.assert_called_once_with("http://bank.invalid/api/state", "synthetic-bank")
             os.environ.pop("GATEWAY_STT_PROVIDER")
             local = self.configured_channel()
             self.assertEqual(local.transcriber.stt_provider, "hermes")

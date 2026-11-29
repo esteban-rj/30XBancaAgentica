@@ -142,10 +142,9 @@ class BeloApprovalsTest(unittest.TestCase):
         self.assertEqual(self.broker.confirms, 1)
 
     def test_compose_review_uses_owner_auth_and_csrf_not_gateway_auth(self):
-        server = create_server(self.root / "wallet.db", 0, GATEWAY, owner_secret=OWNER, belo_approvals=self.approvals)
+        server = create_server(0, owner_secret=OWNER, belo_approvals=self.approvals)
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         worker.start()
-        self.addCleanup(server.ledger.close)
         self.addCleanup(server.server_close)
         self.addCleanup(worker.join)
         self.addCleanup(server.shutdown)
@@ -161,6 +160,10 @@ class BeloApprovalsTest(unittest.TestCase):
                 return response.status, body, response.getheader("Set-Cookie")
 
         service = {"Authorization": "Bearer " + GATEWAY}
+        self.assertIn(b"Aprobaciones de belo", call("/")[1])
+        for path in ("/api/state", "/api/proposals", "/api/budget", "/approve/retired"):
+            self.assertEqual(call(path)[0], 404)
+            self.assertEqual(call(path, {})[0], 404)
         self.assertIn(b"Revisa tu operaci", call("/belo/approve/" + QUOTE)[1])
         self.assertEqual(call(APPROVAL, headers=service)[0], 401)
         self.assertEqual(call(APPROVAL, {"decision": "approve"}, service)[0], 401)

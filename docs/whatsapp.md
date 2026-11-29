@@ -4,13 +4,13 @@
 
 1. Sign in to **Meta for Developers → My Apps → Create App**. Select **Connect with customers through WhatsApp**, choose a business portfolio, and open **WhatsApp → API Setup**. In the use-case dashboard this is **Customize → Start using the API**. [Meta setup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
 2. Select the test sender in **From**. Add your WhatsApp number to **To** using its country code and verify it. Use **Send message** to deliver Meta's sample, then reply from your phone. Save the **Phone Number ID**, **WhatsApp Business Account ID** (WABA ID) and Graph API version displayed in the sample request.
-3. Click **Generate access token** in **API Setup** and accept access for the test business. Keep the temporary token's expiry in mind when scheduling the demo. Copy **App secret** from **App settings → Basic → Show**. [Meta access tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens)
+3. Click **Generate access token** in **API Setup** and accept access for the test business. Keep the temporary token's expiry in mind when testing WhatsApp. Copy **App secret** from **App settings → Basic → Show**. [Meta access tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens)
 
 ## Start Docker Compose on the Mac
 
 Use a running Docker engine with Compose v2. Run the commands from the project root. For the isolated Colima profile `banca`, set `export DOCKER_CONTEXT=colima-banca` in each Terminal window first. Docker Desktop users can use their existing context.
 
-1. Run `python3 scripts/local_setup.py`. It creates the private `.env` file and generates the owner key, the internal service credential and the Meta webhook verify token. On later runs it preserves supplied values. [Environment template](../.env.example)
+1. Run `python3 scripts/local_setup.py`. It creates the private `.env` file and generates the owner key and the Meta webhook verify token. On later runs it preserves supplied values. [Environment template](../.env.example)
 2. Edit `.env` locally. Populate the Meta values below using the app and test sender that will deliver the messages. Keep the private file on the Mac. GitHub environment secrets cannot be retrieved as plaintext from GitHub.
 3. Start and inspect the stack.
 
@@ -32,7 +32,7 @@ Use a running Docker engine with Compose v2. Run the commands from the project r
 | `GATEWAY_STT_PROVIDER`, `OPENAI_TRANSCRIPTION_API_KEY` | Use `off` for text only. For voice notes, select `openai-direct` and supply a key authorized for audio transcription. The gateway sends the voice recording to OpenAI. The OpenAI project is billed for usage. [OpenAI audio transcription](https://developers.openai.com/api/docs/guides/speech-to-text) |
 | `HERMES_OPENAI_MODEL`, `HERMES_OPENAI_API_KEY` | BELOCITO uses `gpt-6.1-terra` for tool selection and final responses to text and transcribed requests. Set a dedicated inference key here or grant model access to the existing OpenAI transcription key, which Compose uses when this field is empty. OpenAI bills these interpretation requests separately from transcription. [Model documentation](https://developers.openai.com/api/docs/models) |
 
-An existing installation keeps the model named in its private `.env`. Set `HERMES_OPENAI_MODEL=gpt-6.1-terra` to migrate. After editing the model or inference key, run `docker compose up -d --build hermes gateway`. Hermes runs on a private Compose network. Keep the local memory volume to retain saved obligations. The model sees the user's message and relevant obligation details. Exact live balances are inserted on the Mac. For a paired phone, try a text asking “¿Qué saldo me queda en ether?” and a voice note asking “¿Todavía tengo USDC disponible?”. An asset query retrieves holdings in that asset. Currency conversions require a separate quote. Payment proposals still require written details and the owner's approval.
+An existing installation keeps the model named in its private `.env`. Set `HERMES_OPENAI_MODEL=gpt-6.1-terra` to migrate. After editing the model or inference key, run `docker compose up -d --build hermes gateway`. Hermes runs on a private Compose network. Keep the local memory volume to retain saved obligations. The model sees the user's message and relevant obligation details. Exact live balances are inserted on the Mac. For a paired phone, try a text asking “¿Qué saldo me queda en ether?” and a voice note asking “¿Todavía tengo USDC disponible?”. An asset query retrieves holdings in that asset. Currency conversions require a separate quote. A movement requires a provider quote and the owner's authenticated approval.
 
 ## Switch the Meta callback
 
@@ -52,8 +52,7 @@ The test WhatsApp Business Account (WABA) currently routes this app's messages t
    ```
 
 2. In the WhatsApp chat with the Meta test sender, type `vincula CODE`, substituting the invitation from Terminal. It expires after ten minutes. From an already paired phone, continue directly to the balance check.
-3. To read your own holdings, [authorize the belo connector](belo-local.md), then ask for your balance in your own words. For example, send **“¿Cómo ando de ether y bitcoin?”**. Without a current grant, BELOCITO can explain how to connect. To test the separate synthetic wallet, ask **“¿Qué saldo tiene la billetera de prueba?”**.
+3. To read your own holdings, [authorize the belo connector](belo-local.md), then ask for your balance in your own words. For example, send **“¿Cómo ando de ether y bitcoin?”**. Without a current grant, BELOCITO can explain how to connect.
 4. With transcription enabled, hold the WhatsApp microphone and say **“saldo”**. The gateway should return the selected balance as text. A real balance reply is only verified when you receive it.
-5. For a synthetic payment, write the payee, exact amount and currency code, for example **“Déjame lista una propuesta para pagar Internet por 95.000 COP en la billetera de prueba”**. Open the approval page on the Mac and review the details. Approve or reject as the owner. Ask about the operation using its reference to see its status.
 
 If the phone receives no reply, check the verified recipient and token expiry in Meta, the app subscription to the test WABA, and the current tunnel URL. If `saldo` asks for pairing, use a fresh code from the local gateway. To unlink, send `desvincula` from the paired phone. [Meta test phone setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps/)

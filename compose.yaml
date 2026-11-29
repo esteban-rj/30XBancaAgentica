@@ -15,15 +15,12 @@ services:
     build:
       context: .
       target: local
-    command: [python, -m, banking.server, --db, /data/wallet.sqlite3, --port, "8080"]
+    command: [python, -m, banking.server, --db, /data/belo-decisions.sqlite3, --host, 0.0.0.0, --port, "8080"]
     environment:
-      BANK_LOCAL_COMPOSE: "1"
-      BANK_BELO_APPROVALS: "1"
       BANK_OWNER_SECRET: ${BANK_OWNER_SECRET:?Run the local setup first}
-      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
     ports: ["127.0.0.1:8080:8080"]
     volumes: [wallet:/data, gateway:/gateway-data:ro, belo_approvals:/run/belo-approvals:ro]
-    networks: [wallet]
+    networks: [owner_ui]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
       interval: 5s
@@ -40,9 +37,6 @@ services:
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: "8081"
       GATEWAY_DB: /data/gateway.sqlite3
-      BANK_API_URL: http://payments:8080
-      BANK_PUBLIC_URL: http://127.0.0.1:8080
-      BANK_SERVICE_TOKEN: ${BANK_SERVICE_TOKEN:?Run the local setup first}
       WHATSAPP_CLOUD_VERIFY_TOKEN: ${WHATSAPP_CLOUD_VERIFY_TOKEN:?Run the local setup first}
       WHATSAPP_CLOUD_APP_SECRET: ${WHATSAPP_CLOUD_APP_SECRET:-}
       WHATSAPP_CLOUD_PHONE_NUMBER_ID: ${WHATSAPP_CLOUD_PHONE_NUMBER_ID:-}
@@ -53,15 +47,39 @@ services:
       HERMES_AGENT_URL: http://hermes:8090
     ports: ["127.0.0.1:8081:8081"]
     volumes: [gateway:/data]
-    networks: [wallet, connector, origin, intent]
+    networks: [connector, origin, intent]
     depends_on:
-      payments: {condition: service_healthy}
       hermes: {condition: service_healthy}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  telegram:
+    <<: *app
+    image: banca-30x-telegram:dev
+    build:
+      context: .
+      target: local
+    profiles: [telegram]
+    restart: unless-stopped
+    command: [python, -m, gateway.telegram, serve]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      GATEWAY_DB: /data/gateway.sqlite3
+      OPENAI_TRANSCRIPTION_API_KEY: ${OPENAI_TRANSCRIPTION_API_KEY:-}
+      HERMES_AGENT_URL: http://hermes:8090
+    volumes: [gateway:/data]
+    networks: [intent, telegram_egress]
+    depends_on:
+      hermes: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -m, gateway.telegram, health]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 40s
 
   hermes:
     image: banca-30x-hermes:dev
@@ -129,12 +147,13 @@ services:
       gateway: {condition: service_healthy}
 
 networks:
-  wallet: {}
+  owner_ui: {}
   connector: {}
   origin: {internal: true}
   edge: {}
   intent: {internal: true}
   model_egress: {}
+  telegram_egress: {}
 
 volumes:
   wallet: {}

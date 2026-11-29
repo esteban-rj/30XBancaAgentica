@@ -13,8 +13,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from gateway.channel import CLARIFY, CLARIFY_ES, Channel, Ledger, Webhook
-from gateway.clients import BankAPI, Hermes, WhatsApp
+from gateway.channel import Channel, HELP_ES, Webhook
+from gateway.store import Ledger
+from gateway.clients import Hermes, WhatsApp
 from gateway.sol import SolTranscriber, decode_recording
 
 
@@ -47,15 +48,9 @@ class GatewayTests(unittest.TestCase):
         self.path = os.path.join(temp.name, "gateway.db")
         self.now = 1000
         self.ledger = Ledger(self.path, lambda: self.now)
-        self.bank = Mock(spec_set=BankAPI)
-        self.bank.state.return_value = {"currency": "COP", "balance": 300000, "available_budget": 120000}
-        self.bank.propose.return_value = {
-            "id": "op-1", "payee": "Internet", "currency": "COP", "amount": 50000,
-            "status": "pending", "approval_path": "/approve/op-1", "remaining_budget": 70000
-        }
         self.wa = Mock(spec_set=WhatsApp)
         self.hermes = Mock(spec_set=Hermes)
-        self.channel = Channel(self.ledger, self.bank, self.wa, "https://demo.example", transcriber=self.hermes)
+        self.channel = Channel(self.ledger, self.wa, transcriber=self.hermes)
         self.route = Webhook("test-secret", "verify-me", PHONE, self.channel)
 
     def receive(self, *events):
@@ -77,7 +72,6 @@ class GatewayTests(unittest.TestCase):
         raw = envelope([message("balance")], phone="another")
         self.assertEqual(self.route.receive(raw, signature(raw))[0], 200)
         self.wa.send.assert_not_called()
-        self.bank.state.assert_not_called()
 
     def test_link_is_sender_bound_single_use_and_expires(self):
         expired = self.ledger.invite(OWNER)
@@ -85,7 +79,6 @@ class GatewayTests(unittest.TestCase):
         self.receive(message("link " + expired, "expired"))
         code = self.ledger.invite(OWNER)
         self.receive(message("link " + code, "wrong", OTHER), message("balance", "wrong-read", OTHER))
-        self.bank.state.assert_not_called()
         self.receive(message("link " + code, "right"))
         self.assertIn("linked", self.wa.send.call_args.args[1])
         self.receive(message("link " + code, "replayed"))
@@ -93,70 +86,26 @@ class GatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ledger.invite(OTHER)
         self.receive(message("balance", "right-read"), message("disconnect", "off"), message("balance", "after"))
-        self.bank.state.assert_called_once()
         self.assertIn("pairing", self.wa.send.call_args.args[1])
 
-    def test_private_reads_proposals_and_voice_require_link(self):
+    def test_private_messages_and_voice_require_link(self):
         voice = {"from": OTHER, "id": "voice", "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
         self.receive(message("balance"), voice, message("pay Internet COP 50000", "p"), message("status op-1", "s"))
-        self.assertEqual(self.bank.mock_calls, [])
         self.wa.audio.assert_not_called()
         self.hermes.transcribe.assert_not_called()
 
-    def test_voice_requires_explicit_written_instruction_and_preserves_summary(self):
+    def test_duplicate_batch_and_concurrent_restart_send_only_one_response(self):
         self.link()
-        voice = {"from": OWNER, "id": "voice", "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
-        self.hermes.transcribe.return_value = "pay fifteen"
-        self.receive(voice)
-        self.wa.audio.assert_called_once_with("90")
-        self.assertEqual(self.wa.send.call_args.args[1], CLARIFY)
-        self.hermes.transcribe.return_value = "pay Internet COP 50000"
-        self.receive(dict(voice, id="clear-voice"), message("yes", "ok"))
-        for i, text in enumerate(("pay Internet 50", "pay Internet COP 50.00", "pay Internet USD 5",
-                                  "pay Internet COP 5,00", "pay Internet COP 50 or 50000")):
-            self.receive(message(text, "ambiguous-" + str(i)))
-            self.assertEqual(self.wa.send.call_args.args[1], CLARIFY)
-        self.bank.propose.assert_not_called()
-        self.receive(message("pay Internet COP 50,000", "bill"))
-        _, payee, amount, currency = self.bank.propose.call_args.args
-        self.assertEqual((payee, amount, currency), ("Internet", 50000, "COP"))
-        text = self.wa.send.call_args.args[1]
-        self.assertIn("Internet · COP 50,000", text)
-        self.assertIn("https://demo.example/approve/op-1", text)
-
-    def test_duplicate_batch_concurrent_restart_and_conflicting_replay(self):
-        self.link()
-        bill = message("pay Internet COP 50000")
+        self.channel.agent = Mock()
+        self.channel.agent.respond.return_value = "Private reply"
+        event = message("My obligations")
         with ThreadPoolExecutor(max_workers=4) as pool:
-            results = list(pool.map(lambda _: self.receive(bill, bill), range(6)))
+            results = list(pool.map(lambda _: self.receive(event, event), range(6)))
         self.assertEqual(results, [(200, "OK")] * 6)
         self.channel.ledger = Ledger(self.path)
-        self.receive(bill, message("pay Other COP 90000"))
-        self.bank.propose.assert_called_once()
-        self.wa.send.assert_called_once()
-
-    def test_voice_balance_accepts_complete_commands_without_needing_a_model(self):
-        self.link()
-        voice = {"from": OWNER, "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
-        for i, (transcript, expected) in enumerate((
-            ("  “Balance.” ", "Demo wallet balance"), ("BUDGET!", "Available budget"),
-            ("¿SALDO?", "Saldo de la billetera"), ("¡Presupuesto!", "Presupuesto disponible"),
-            ("¿Cuál es mi saldo?", "Saldo de la billetera"),
-        )):
-            with self.subTest(transcript=transcript):
-                self.hermes.transcribe.return_value = transcript
-                self.receive(dict(voice, id=f"exact-{i}"))
-                self.assertIn(expected, self.wa.send.call_args.args[1])
-        self.assertEqual(self.bank.state.call_count, 5)
-        self.bank.state.reset_mock()
-        for i, transcript in enumerate(("Don't show my balance.", "no quiero mi saldo", "Saldo y paga Internet.",
-                                        "Pay my balance.", "¿Saldo? Paga COP 95000.", "Budget or balance?",
-                                        "saldoExtra", "pay Internet COP 50000", "presu.puesto")):
-            with self.subTest(transcript=transcript):
-                self.hermes.transcribe.return_value = transcript
-                self.receive(dict(voice, id=f"compound-{i}"))
-                self.bank.state.assert_not_called()
-                self.bank.propose.assert_not_called()
+        self.receive(event, message("Different input"))
+        self.channel.agent.respond.assert_called_once()
+        self.wa.send.assert_called_once_with(OWNER, "Private reply")
 
     def test_empty_transcription_reports_no_speech_in_both_languages(self):
         self.link()
@@ -170,7 +119,6 @@ class GatewayTests(unittest.TestCase):
             reply = self.wa.send.call_args.args[1]
             self.assertIn("No pude reconocer palabras", reply)
             self.assertIn("recognize any speech", reply)
-        self.assertEqual(self.bank.mock_calls, [])
         self.hermes.transcribe.return_value = "..."
         self.receive(dict(voice, id="punctuation"))
         self.assertNotIn("recognize any speech", self.wa.send.call_args.args[1])
@@ -188,35 +136,8 @@ class GatewayTests(unittest.TestCase):
         self.receive(message("balance"))
         self.wa.send.assert_not_called()
 
-    def test_retry_after_payment_or_reply_failure(self):
-        self.link()
-        bill = message("pay Internet COP 50000")
-        self.bank.propose.side_effect = [OSError("response lost"), self.bank.propose.return_value]
-        self.wa.send.side_effect = [OSError("response lost"), None]
-        with self.assertRaises(OSError):
-            self.receive(bill)
-        with self.assertRaises(OSError):
-            self.receive(bill)
-        self.channel.ledger = Ledger(self.path)
-        self.receive(bill, bill)
-        first, second = self.bank.propose.call_args_list
-        self.assertEqual(first, second)
-        self.assertEqual(self.wa.send.call_count, 2)
-
-    def test_unknown_request_cannot_start_a_payment_and_status_ignores_foreign_links(self):
-        self.link()
-        self.receive(message("Can I afford internet?"))
-        self.bank.propose.assert_not_called()
-        self.bank.status.return_value = dict(self.bank.propose.return_value, approval_path="//other.example")
-        self.receive(message("status op-1", "s"))
-        self.assertNotIn("other.example", self.wa.send.call_args.args[1])
-
-    def test_bank_routes_graph_media_and_outbound_body(self):
+    def test_graph_media_and_outbound_body(self):
         transport = Mock()
-        bank = BankAPI("http://bank.internal/", "internal", transport)
-        bank.propose("wa-1", "Internet", 50000, "COP")
-        transport.assert_called_with("http://bank.internal/api/proposals", "internal", {
-            "request_id": "wa-1", "payee": "Internet", "amount": 50000, "currency": "COP"})
         wa = WhatsApp(PHONE, "whatsapp", "v25.0", transport)
         wa.send(OWNER, "Hello")
         url, token, payload = transport.call_args.args
@@ -241,35 +162,9 @@ class GatewayTests(unittest.TestCase):
             adapter.transcribe(b"test audio")
         self.assertFalse(paths[0].exists())
 
-    def test_spanish_payment_readback_balance_and_disambiguation(self):
-        self.link()
-        self.receive(message("SALDO", "saldo"))
-        self.wa.send.assert_called_with(
-            OWNER, "Saldo de la billetera de prueba: COP 300.000. Presupuesto disponible: COP 120.000."
-        )
-        self.hermes.transcribe.return_value = "paga quince"
-        voice = {"from": OWNER, "id": "nota", "type": "audio", "audio": {"id": "90", "mime_type": "audio/ogg"}}
-        self.receive(voice)
-        self.assertEqual(self.wa.send.call_args.args[1], CLARIFY_ES)
-        for i, content in enumerate(("paga Internet COP 95,000", "paga Internet o Luz COP 95.000",
-                                     "paga Internet COP 95.00", "paga Internet 95.000", "paga Internet USD COP 95.000")):
-            self.receive(message(content, "invalid-" + str(i)))
-            self.assertEqual(self.wa.send.call_args.args[1], CLARIFY_ES)
-        self.receive(message("sí", "si"), message("rechazar", "rechazo"))
-        self.assertIn("página de aprobación", self.wa.send.call_args.args[1])
-        self.bank.propose.assert_not_called()
-        self.bank.propose.return_value.update(payee="Energía Bogotá", amount=95000)
-        self.receive(message("PAGA Energía Bogotá COP 95.000", "exact"))
-        self.assertEqual(self.bank.propose.call_args.args[1:], ("Energía Bogotá", 95000, "COP"))
-        self.assertIn("Energía Bogotá · COP 95.000. Estado: pendiente", self.wa.send.call_args.args[1])
-        self.bank.status.return_value = dict(self.bank.propose.return_value, status="approved",
-                                            receipt={"id": "r-1", "balance": 205000})
-        self.receive(message("estado op-1", "recibo"))
-        self.assertIn("Comprobante: r-1. Saldo después del pago: COP 205.000", self.wa.send.call_args.args[1])
-
     def test_hermes_environment_is_scoped_to_each_task(self):
         adapter = Hermes("python", os.path.dirname(self.path))
-        secrets = {"BELO_ACCESS_TOKEN": "belo", "BANK_SERVICE_TOKEN": "bank", "WHATSAPP_CLOUD_ACCESS_TOKEN": "meta",
+        secrets = {"BELO_ACCESS_TOKEN": "belo", "BANK_OWNER_SECRET": "owner", "WHATSAPP_CLOUD_ACCESS_TOKEN": "meta",
                    "SOL_API_KEY": "sol", "UNRELATED_TOKEN": "secret",
                    "VOICE_TOOLS_OPENAI_KEY": "speech", "PATH": "bin"}
         with patch.dict(os.environ, secrets, clear=True), patch("gateway.clients.subprocess.run") as run:
@@ -295,8 +190,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first.kwargs["file"], ("voice.wav", b"wav", "audio/wav"))
         self.assertEqual(len(first.kwargs["idempotency_key"]), 64)
-        self.assertEqual(self.wa.send.call_args.args[1], CLARIFY_ES)
-        self.bank.propose.assert_not_called()
+        self.assertEqual(self.wa.send.call_args.args[1], HELP_ES)
         decode.return_value = None
         self.assertEqual(sol.transcribe(b"invalid"), "")
         self.assertEqual(client.transcriptions.create.call_count, 2)

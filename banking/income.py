@@ -1,0 +1,62 @@
+import hashlib
+import hmac
+import re
+from decimal import Decimal, localcontext
+
+from . import belo
+from .belo_capabilities import arguments_for, currency, instant, positive, reference, sequence
+
+
+HISTORY = "belo_list_transactions"
+PAGE_SIZE = 50
+
+
+def settled_deposits(token, message):
+    args = arguments_for(HISTORY, {"from": message["from"], "to": message["to"], "page": message["page"],
+                                   "type": "deposit", "limit": PAGE_SIZE})
+    start, end = instant(args["from"]), instant(args["to"])
+    payload = belo.call_advertised(token, HISTORY, args, mode="read")
+    pagination = payload.get("pagination")
+    if not isinstance(pagination, dict) or pagination.get("currentPage") != args["page"]:
+        raise ValueError("Invalid deposit history page.")
+    next_page = pagination["nextPage"]
+    if next_page is not None and (type(next_page) is not int or next_page != args["page"] + 1):
+        raise ValueError("Invalid deposit history cursor.")
+    deposits = []
+    for row in sequence(payload.get("data"), PAGE_SIZE):
+        if not isinstance(row, dict) or row.get("type") != "deposit" or row.get("status") != "success":
+            continue
+        try:
+            if not start < instant(row.get("createdAt")) <= end:
+                continue
+            amount = positive(row.get("amount"))
+            unit = currency(row.get("currency"))
+            identifier = reference(row.get("id"))
+        except ValueError:
+            continue
+        deposits.append((hashlib.sha256(identifier.encode("ascii")).digest(), amount, unit))
+    return deposits, next_page
+
+
+def income_page(token, message):
+    if message.keys() != {"op", "from", "to", "page"}:
+        raise ValueError("Invalid deposit history request.")
+    deposits, next_page = settled_deposits(token, message)
+    return {"deposits": [key.hex() for key, _, _ in deposits], "next": next_page}
+
+
+def income_share(token, message):
+    if (message.keys() != {"op", "from", "to", "page", "scope", "event", "share"}
+            or type(message["share"]) is not int or not 1 <= message["share"] <= 100
+            or not all(isinstance(message[field], str) and re.fullmatch(r"[0-9a-f]{64}", message[field])
+                       for field in ("scope", "event"))):
+        raise ValueError("Invalid deposit share request.")
+    scope = bytes.fromhex(message["scope"])
+    deposits, _ = settled_deposits(token, message)
+    for key, amount, unit in deposits:
+        if hmac.compare_digest(hmac.digest(scope, key, "sha256").hex(), message["event"]):
+            with localcontext() as context:
+                context.prec = 60
+                share = format(Decimal(amount) * message["share"] / 100, "f")
+            return {"amount": share.rstrip("0").rstrip(".") if "." in share else share, "currency": unit}
+    return {}
